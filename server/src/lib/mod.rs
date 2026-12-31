@@ -1,7 +1,9 @@
 pub mod auth;
 pub mod database;
+pub mod discord;
 pub mod endpoints;
-pub mod utils;
 pub mod handlers;
-pub mod token;
 pub mod http;
+pub mod message;
+pub mod token;
+pub mod utils;

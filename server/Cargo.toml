@@ -17,3 +17,11 @@ reqwest = { version = "0.13", default-features = false, features = ["charset", "
 serde_json = "1.0"
 sha256 = { version = "1.6", default-features = false }
 subtle = "2.6"
+
+[lints.clippy]
+# Functions always end with "return"
+needless_return = "allow"
+# Use if and else for booleans, and keep the functions small
+match_bool = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"

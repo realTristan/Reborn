@@ -29,7 +29,10 @@ pub struct Auth {
 
 impl Auth {
     pub fn new(secret: String) -> Self {
-        return Self { secret, used_tokens: Mutex::new(HashMap::new()) };
+        return Self {
+            secret,
+            used_tokens: Mutex::default(),
+        };
     }
 
     // The verify() function is used to check whether the provided
@@ -58,26 +61,49 @@ impl Auth {
     // The tokens are compared in constant time so that the response
     // time doesn't show how much of a guessed token is correct
     fn is_signed(&self, bearer: &str, access_token: &str, time: u64) -> bool {
-        return (0..TOKEN_LIFETIME).any(|i| {
-            let expected = sha256::digest(format!("{}:{}:{}", bearer, time.saturating_sub(i), self.secret));
-            expected.as_bytes().ct_eq(access_token.as_bytes()).into()
-        });
+        for age in 0..TOKEN_LIFETIME {
+            let created_at: u64 = time.saturating_sub(age);
+            let expected: String = generate_access_token(bearer, created_at, &self.secret);
+            let is_equal: bool = expected.as_bytes().ct_eq(access_token.as_bytes()).into();
+
+            if is_equal {
+                return true;
+            }
+        }
+        return false;
     }
+}
+
+// Generate the access token for a bearer at the provided time in seconds
+fn generate_access_token(bearer: &str, time: u64, secret: &str) -> String {
+    return sha256::digest(format!("{bearer}:{time}:{secret}"));
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Auth;
+    use super::{Auth, TOKEN_LIFETIME, generate_access_token};
 
-    fn token(bearer: &str, time: u64, secret: &str) -> String {
-        return sha256::digest(format!("{bearer}:{time}:{secret}"));
+    const SECRET: &str = "secret";
+
+    fn create_auth() -> Auth {
+        return Auth::new(SECRET.to_string());
+    }
+
+    // The bot and program have to generate the same token
+    #[test]
+    fn access_token() {
+        assert_eq!(
+            generate_access_token("bearer", 100, "secret"),
+            sha256::digest("bearer:100:secret")
+        );
     }
 
     #[test]
     fn accepts_a_token_once() {
-        let auth = Auth::new("secret".into());
-        let token = token("user", 100, "secret");
+        let auth = create_auth();
+        let token = generate_access_token("user", 100, SECRET);
         assert!(auth.verify("user", &token, 101));
+
         for time in 101..=120 {
             assert!(!auth.verify("user", &token, time), "reused at {time}");
         }
@@ -85,28 +111,40 @@ mod tests {
 
     #[test]
     fn rejects_the_first_request_without_a_valid_token() {
-        let auth = Auth::new("secret".into());
+        let auth = create_auth();
+        let wrong_secret = generate_access_token("user", 100, "wrong");
+        let wrong_user = generate_access_token("someone else", 100, SECRET);
+        let no_user = generate_access_token("", 100, SECRET);
+
         assert!(!auth.verify("user", "", 100));
         assert!(!auth.verify("user", "anything", 100));
-        assert!(!auth.verify("user", &token("user", 100, "wrong"), 100));
-        assert!(!auth.verify("user", &token("someone else", 100, "secret"), 100));
-        assert!(!auth.verify("", &token("", 100, "secret"), 100));
+        assert!(!auth.verify("user", &wrong_secret, 100));
+        assert!(!auth.verify("user", &wrong_user, 100));
+        assert!(!auth.verify("", &no_user, 100));
     }
 
     #[test]
     fn rejects_expired_and_future_tokens() {
-        let auth = Auth::new("secret".into());
-        assert!(auth.verify("user", &token("user", 93, "secret"), 100));
-        assert!(!auth.verify("user", &token("user", 92, "secret"), 100));
-        assert!(!auth.verify("user", &token("user", 101, "secret"), 100));
+        let auth = create_auth();
+        let oldest = generate_access_token("user", 93, SECRET);
+        let expired = generate_access_token("user", 92, SECRET);
+        let future = generate_access_token("user", 101, SECRET);
+
+        assert!(auth.verify("user", &oldest, 100));
+        assert!(!auth.verify("user", &expired, 100));
+        assert!(!auth.verify("user", &future, 100));
     }
 
     #[test]
     fn forgets_expired_tokens() {
-        let auth = Auth::new("secret".into());
+        let auth = create_auth();
+
         for time in 0..1000 {
-            assert!(auth.verify("user", &token("user", time, "secret"), time));
+            let token = generate_access_token("user", time, SECRET);
+            assert!(auth.verify("user", &token, time));
         }
-        assert!(auth.used_tokens.lock().unwrap().len() <= 8);
+
+        let used_tokens = auth.used_tokens.lock().unwrap().len();
+        assert!(used_tokens as u64 <= TOKEN_LIFETIME);
     }
 }

@@ -1,10 +1,8 @@
-use crate::lib::{
-    handlers::Database, utils, token::Token
-};
-use sqlx::Row;
+use crate::lib::{handlers::Database, token::Token, utils};
+use sqlx::{Row, sqlite::SqliteRow};
 
 // The tokens expire after 24 hours (in milliseconds)
-const TOKEN_LIFETIME: i64 = 86400000;
+const TOKEN_LIFETIME: i64 = 24 * 60 * 60 * 1000;
 
 impl Database {
     // The get_token_info() function is used to get the channel id,
@@ -14,27 +12,23 @@ impl Database {
         self.delete_expired_tokens().await?;
 
         // Query the database for the token
-        let query = sqlx::query("SELECT channel, created_by, created_at FROM tokens WHERE token = ?")
+        let row = sqlx::query("SELECT channel, created_by, created_at FROM tokens WHERE token = ?")
             .bind(token)
-            .fetch_optional(&self.conn).await?;
+            .fetch_optional(&self.conn)
+            .await?;
 
         // Return the token
-        return Ok(query.map(|row| {
-            let created_at: i64 = row.get("created_at");
-            Token {
-                channel: row.get("channel"),
-                created_by: row.get("created_by"),
-                created_at,
-                expires_in: created_at + TOKEN_LIFETIME - utils::get_time().as_millis() as i64
-            }
-        }));
+        return Ok(row.map(create_token));
     }
 
     // Delete the tokens that were created over 24 hours ago
     async fn delete_expired_tokens(&self) -> Result<(), sqlx::Error> {
+        let expired_before: i64 = utils::get_time_millis() - TOKEN_LIFETIME;
+
         sqlx::query("DELETE FROM tokens WHERE created_at <= ?")
-            .bind(utils::get_time().as_millis() as i64 - TOKEN_LIFETIME)
-            .execute(&self.conn).await?;
+            .bind(expired_before)
+            .execute(&self.conn)
+            .await?;
         return Ok(());
     }
 
@@ -42,12 +36,17 @@ impl Database {
     // and insert it into the database.
     pub async fn generate_token(&self, channel: i64, user: &str) -> Result<String, sqlx::Error> {
         let token: String = utils::generate_token();
-        sqlx::query("INSERT INTO tokens (token, channel, created_by, created_at) VALUES (?, ?, ?, ?)")
-            .bind(&token)
-            .bind(channel)
-            .bind(user)
-            .bind(utils::get_time().as_millis() as i64)
-            .execute(&self.conn).await?;
+        let created_at: i64 = utils::get_time_millis();
+
+        sqlx::query(
+            "INSERT INTO tokens (token, channel, created_by, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(&token)
+        .bind(channel)
+        .bind(user)
+        .bind(created_at)
+        .execute(&self.conn)
+        .await?;
         return Ok(token);
     }
 
@@ -58,35 +57,65 @@ impl Database {
         let query = sqlx::query("DELETE FROM tokens WHERE token = ? AND created_by = ?")
             .bind(token)
             .bind(user)
-            .execute(&self.conn).await?;
+            .execute(&self.conn)
+            .await?;
         return Ok(query.rows_affected() > 0);
     }
+}
+
+// Convert a row of the database to a token
+fn create_token(row: SqliteRow) -> Token {
+    let created_at: i64 = row.get("created_at");
+    let expires_at: i64 = created_at + TOKEN_LIFETIME;
+
+    return Token {
+        channel: row.get("channel"),
+        created_by: row.get("created_by"),
+        created_at,
+        expires_in: expires_at - utils::get_time_millis(),
+    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const ONE_MINUTE: i64 = 60 * 1000;
+
     #[actix_web::test]
     async fn only_the_creator_can_delete() {
         let db = Database::in_memory().await;
         let token = db.generate_token(5, "me").await.unwrap();
+
         assert!(!db.delete_token(&token, "someone").await.unwrap());
         assert!(db.delete_token(&token, "me").await.unwrap());
         assert!(!db.delete_token(&token, "me").await.unwrap());
     }
 
     #[actix_web::test]
-    async fn tokens_expire_after_a_day() {
+    async fn token_info() {
         let db = Database::in_memory().await;
         let token = db.generate_token(5, "me").await.unwrap();
         let info = db.get_token_info(&token).await.unwrap().unwrap();
-        assert_eq!((info.channel, info.created_by.as_str()), (5, "me"));
-        assert!(info.expires_in > TOKEN_LIFETIME - 60000 && info.expires_in <= TOKEN_LIFETIME);
+
+        assert_eq!(info.channel, 5);
+        assert_eq!(info.created_by, "me");
+        assert!(info.expires_in <= TOKEN_LIFETIME);
+        assert!(info.expires_in > TOKEN_LIFETIME - ONE_MINUTE);
+    }
+
+    #[actix_web::test]
+    async fn tokens_expire_after_a_day() {
+        let db = Database::in_memory().await;
+        let token = db.generate_token(5, "me").await.unwrap();
 
         sqlx::query("UPDATE tokens SET created_at = created_at - ?")
             .bind(TOKEN_LIFETIME)
-            .execute(&db.conn).await.unwrap();
-        assert!(db.get_token_info(&token).await.unwrap().is_none());
+            .execute(&db.conn)
+            .await
+            .unwrap();
+
+        let info = db.get_token_info(&token).await.unwrap();
+        assert!(info.is_none());
     }
 }

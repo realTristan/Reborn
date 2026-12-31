@@ -2801,6 +2801,9 @@ dependencies = [
  "sha256",
  "sysinfo",
  "tokio",
+ "windows-registry",
+ "windows-sys 0.61.2",
+ "wmi",
  "xcap",
  "zip",
 ]
@@ -4726,6 +4729,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "wmi"
+version = "0.18.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c81b85c57a57500e56669586496bf2abd5cf082b9d32995251185d105208b64"
+dependencies = [
+ "futures",
+ "log",
+ "serde",
+ "thiserror 2.0.28",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

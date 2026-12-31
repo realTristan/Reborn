@@ -30,6 +30,16 @@ impl System {
         });
     }
 
+    // Get the names of the processes from the last time that info() was called
+    pub fn process_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+
+        for process in self.sys.processes().values() {
+            names.push(process.name().to_string_lossy().to_string());
+        }
+        return names;
+    }
+
     // Get the hardware information
     fn hardware_info(&self) -> Value {
         return json!({
@@ -86,7 +96,8 @@ mod tests {
 
     #[test]
     fn info() {
-        let info = System::new().unwrap().info();
+        let mut system = System::new().unwrap();
+        let info = system.info();
         let hardware_info = info["hardware_info"].as_object().unwrap();
         assert_eq!(hardware_info.len(), 12);
 

@@ -1,18 +1,4 @@
-use std::process::Command;
-
-// The commands that print the hardware uuid. wmic isn't installed by default
-// on newer versions of Windows 11, so get the same value with powershell
-const UUID_COMMANDS: [(&str, &[&str]); 2] = [
-    ("wmic", &["csproduct", "get", "uuid"]),
-    (
-        "powershell",
-        &[
-            "-NoProfile",
-            "-Command",
-            "(Get-CimInstance Win32_ComputerSystemProduct).UUID",
-        ],
-    ),
-];
+use super::platform;
 
 // The format of an uuid is 8-4-4-4-12
 const UUID_LENGTH: usize = 36;
@@ -25,34 +11,19 @@ const TOKEN_LENGTH: usize = 64;
 // hardware id. This is used to identify the user
 // for sending http requests to our privated api.
 pub fn get_bearer() -> Result<String, String> {
-    for (program, args) in UUID_COMMANDS {
-        let output: String = run_command(program, args);
-
-        if let Some(uuid) = parse_uuid(&output) {
-            return Ok(sha256::digest(uuid));
-        }
-    }
-    return Err(String::from(
-        "Failed to get your hardware id. Reborn only works on Windows",
-    ));
+    let system_id: String = platform::read_system_id()
+        .ok_or("Failed to read your hardware id. Reborn only works on Windows")?;
+    let uuid: String = parse_uuid(&system_id).ok_or(
+        "Your motherboard doesn't have a hardware id, so Reborn can't be used on this computer",
+    )?;
+    return Ok(sha256::digest(uuid));
 }
 
-// Get the output of a command. It's empty if the command isn't installed
-fn run_command(program: &str, args: &[&str]) -> String {
-    return match Command::new(program).args(args).output() {
-        Ok(output) => String::from_utf8_lossy(&output.stdout).to_string(),
-        Err(_) => String::new(),
-    };
-}
+// Get the uuid in uppercase, or None if it can't be used for an account
+fn parse_uuid(system_id: &str) -> Option<String> {
+    let uuid: String = system_id.trim().to_uppercase();
 
-// Get the hardware uuid from the output of the commands above
-fn parse_uuid(output: &str) -> Option<String> {
-    let uuid: String = output
-        .split_whitespace()
-        .find(|word| is_uuid(word))?
-        .to_uppercase();
-
-    if is_placeholder(&uuid) {
+    if !is_uuid(&uuid) || is_placeholder(&uuid) {
         return None;
     }
     return Some(uuid);
@@ -108,26 +79,24 @@ mod tests {
 
     #[test]
     fn uuid() {
-        let wmic_output =
-            format!("UUID                                  \r\r\n{UUID}  \r\r\n\r\r\n");
-        assert_eq!(parse_uuid(&wmic_output).as_deref(), Some(UUID));
+        assert_eq!(parse_uuid(UUID).as_deref(), Some(UUID));
 
-        let powershell_output = format!("{}\r\n", UUID.to_lowercase());
-        assert_eq!(parse_uuid(&powershell_output).as_deref(), Some(UUID));
+        let lowercase = format!(" {}\n", UUID.to_lowercase());
+        assert_eq!(parse_uuid(&lowercase).as_deref(), Some(UUID));
     }
 
     #[test]
     fn invalid_uuid() {
-        let outputs = [
+        let system_ids = [
             "",
             "UUID",
             "00000000-0000-0000-0000-000000000000",
             "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
-            "Error: Alias not found",
+            "4C4C4544-0051-3010-8052_B4C04F4D4D32",
         ];
 
-        for output in outputs {
-            assert_eq!(parse_uuid(output), None, "{output}");
+        for system_id in system_ids {
+            assert_eq!(parse_uuid(system_id), None, "{system_id}");
         }
     }
 

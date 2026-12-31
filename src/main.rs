@@ -9,7 +9,7 @@ use iced::{Font, Size, Theme, window};
 
 const TITLE: &str = "Reborn Anti-Cheat";
 const FONT: &str = "Fira Sans"; // This font is included with iced
-const WINDOW_SIZE: Size = Size::new(500.0, 500.0);
+const WINDOW_SIZE: Size = Size::new(520.0, 640.0);
 
 // Run the pages
 fn main() -> iced::Result {

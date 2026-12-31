@@ -17,6 +17,9 @@ pub fn render(page: &Page) -> Element<'_, App> {
         text("The username you provide is bound to your hardware and cannot be changed.")
             .align_x(Center)
             .size(14),
+        text("Reborn sends hashes of your hardware ids to recognize this computer.")
+            .align_x(Center)
+            .size(14),
     ]
     .padding(30)
     .spacing(20)

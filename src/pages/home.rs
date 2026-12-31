@@ -2,6 +2,17 @@ use crate::app::{App, Page};
 use iced::widget::{Button, Column, Row, TextInput, button, column, row, text, text_input};
 use iced::{Center, Element, Fill};
 
+// What the user agrees to when they press start. If one
+// of the checks changes, this has to be changed too
+const EXPLANATION: [&str; 6] = [
+    "After you press Start, the tournament host gets these every minute:",
+    "- Your open programs, hardware information and a screenshot",
+    "- How many times you clicked and pressed keys, how fast, and whether it looks like a macro. Which keys you press and where your mouse is are never saved or sent",
+    "- Whether your hardware ids or network address look changed, or if a VPN is on",
+    "Nothing is watched before you press Start or after you press Stop. Only hashes of your hardware ids are sent when you log in, to recognize this computer.",
+    "A copy of everything is saved in the folder of the program. Reborn never bans anyone, the host decides.",
+];
+
 // Render the home page widget
 pub fn render(page: &Page) -> Element<'_, App> {
     let running: bool = page.thread.is_some();
@@ -14,9 +25,18 @@ pub fn render(page: &Page) -> Element<'_, App> {
         header(page),
         token_input(page, running),
         control_buttons(running, stopping),
-        text(status(running, stopping)).size(14).align_x(Center),
+        text(status(page, running, stopping))
+            .size(14)
+            .align_x(Center),
         logs(page)
     ];
+
+    // Show what will be sent until the user has started it
+    let col = if page.logs.is_empty() && !running {
+        col.push(explanation())
+    } else {
+        col
+    };
     return col.padding(30).spacing(20).align_x(Center).into();
 }
 
@@ -45,7 +65,9 @@ fn token_input(page: &Page, running: bool) -> TextInput<'_, App> {
     if running {
         return input;
     }
-    return input.on_input(App::TokenInputChanged);
+    return input
+        .on_input(App::TokenInputChanged)
+        .on_submit(App::StartPressed);
 }
 
 // Render the start and stop buttons
@@ -73,15 +95,28 @@ fn control_button(label: &str, message: App, enabled: bool) -> Button<'_, App> {
 }
 
 // What the program is doing
-fn status(running: bool, stopping: bool) -> &'static str {
+fn status(page: &Page, running: bool, stopping: bool) -> &'static str {
     if stopping {
         return "Stopping...";
     }
 
+    if running && !page.is_connected {
+        return "Reconnecting: the reports are kept until the server is back";
+    }
+
     if running {
-        return "Running: sending your open programs and a screenshot every minute";
+        return "Running: sending a report and a screenshot every minute";
     }
     return "Not running";
+}
+
+fn explanation() -> Column<'static, App> {
+    let mut col = Column::new().spacing(8).width(Fill);
+
+    for line in EXPLANATION {
+        col = col.push(text(line).size(13));
+    }
+    return col;
 }
 
 // Render the logs

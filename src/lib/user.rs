@@ -1,4 +1,4 @@
-use super::{auth, http};
+use super::{auth, http, platform};
 use reqwest::Method;
 use serde_json::json;
 
@@ -44,12 +44,12 @@ pub fn is_valid_name(name: &str) -> Result<(), String> {
 // users hwid. Returns None if the hwid isn't registered yet.
 pub fn login() -> Result<Option<User>, String> {
     let bearer: String = auth::get_bearer()?;
-    let body = json!({"identifier": bearer});
+    let body = json!({"identifier": bearer, "hardware": platform::read_hardware().hash_parts()});
 
     let resp = match http::send(Method::POST, "/account/login", &bearer, &body) {
         Ok(resp) => resp,
-        Err(e) if e == NOT_REGISTERED => return Ok(None),
-        Err(e) => return Err(e),
+        Err(e) if e.to_string() == NOT_REGISTERED => return Ok(None),
+        Err(e) => return Err(e.to_string()),
     };
 
     let name: String = resp["username"].as_str().unwrap_or_default().to_string();
@@ -60,8 +60,12 @@ pub fn login() -> Result<Option<User>, String> {
 pub fn register(name: String) -> Result<User, String> {
     is_valid_name(&name)?;
     let bearer: String = auth::get_bearer()?;
-    let body = json!({"username": name, "identifier": bearer});
-    http::send(Method::PUT, "/account/register", &bearer, &body)?;
+    let body = json!({
+        "username": name,
+        "identifier": bearer,
+        "hardware": platform::read_hardware().hash_parts()
+    });
+    http::send(Method::PUT, "/account/register", &bearer, &body).map_err(|e| e.to_string())?;
     return Ok(User { name, bearer });
 }
 

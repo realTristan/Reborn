@@ -1,5 +1,6 @@
 use crate::lib::{
     auth, global,
+    session::Update,
     thread::Thread,
     user::{self, User},
 };
@@ -8,7 +9,7 @@ use iced::{Element, Subscription, Task, window};
 use std::time::Duration;
 
 // How many messages to show on the home page
-const MAX_LOGS: usize = 8;
+const MAX_LOGS: usize = 10;
 
 // How often to check for new messages while the anti-cheat is running
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
@@ -49,6 +50,7 @@ pub struct Page {
     pub logs: Vec<String>,
     pub user: Option<User>,
     pub thread: Option<Thread>,
+    pub is_connected: bool,
     closing: bool,
 }
 
@@ -188,12 +190,13 @@ impl Page {
 
         let token: String = self.token.trim().to_string();
         if !auth::is_valid_token(&token) {
-            let time: String = global::get_date_time();
+            let time: String = global::get_local_time();
             self.log(format!("{time}: Enter a valid vac token first"));
             return;
         }
 
         self.logs.clear();
+        self.is_connected = true;
         self.thread = Some(Thread::start(user, token));
     }
 
@@ -210,10 +213,10 @@ impl Page {
             return Task::none();
         };
 
-        // Check this before reading the logs so that the last ones aren't missed
+        // Check this before reading the updates so that the last ones aren't missed
         let finished: bool = thread.is_finished();
-        for message in thread.logs() {
-            self.log(message);
+        for update in thread.updates() {
+            self.show_update(update);
         }
 
         if !finished {
@@ -225,6 +228,13 @@ impl Page {
             return iced::exit();
         }
         return Task::none();
+    }
+
+    fn show_update(&mut self, update: Update) {
+        match update {
+            Update::Log(message) => self.log(message),
+            Update::Connected(is_connected) => self.is_connected = is_connected,
+        }
     }
 
     // Send the stop message before closing. If the user
@@ -323,6 +333,7 @@ mod tests {
         for _ in 0..2 {
             let started = Instant::now();
             let _ = page.update(App::StartPressed);
+            assert!(page.thread.is_some());
             let _ = page.update(App::StopPressed);
             assert!(started.elapsed() < Duration::from_secs(1));
 
@@ -330,7 +341,7 @@ mod tests {
             remove_saved_zips(&page);
 
             let logs: String = page.logs.join("\n");
-            assert!(logs.contains("Failed to send the start message"), "{logs}");
+            assert!(logs.contains("could not be sent"), "{logs}");
             assert!(logs.ends_with("Anti-cheat stopped"), "{logs}");
         }
     }

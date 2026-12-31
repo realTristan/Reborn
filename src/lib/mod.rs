@@ -1,8 +1,12 @@
 pub mod auth;
+pub mod checks;
+pub mod data_url;
+pub mod detection;
 pub mod discord;
-pub mod files;
 pub mod global;
 pub mod http;
+pub mod outbox;
+pub mod platform;
 pub mod session;
 pub mod system;
 pub mod thread;

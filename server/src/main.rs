@@ -15,6 +15,7 @@ use lib::{
 };
 use std::io::{Error, Result};
 use std::path::Path;
+use std::process::ExitCode;
 use std::time::Duration;
 
 const DATABASE_PATH: &str = "database.sqlite";
@@ -60,8 +61,8 @@ async fn delete_old_addresses(services: web::Data<Services>) {
     }
 }
 
-#[actix_web::main]
-async fn main() -> Result<()> {
+// Start the server, and wait until it's stopped
+async fn run() -> Result<()> {
     // Load the .env file if there is one
     dotenvy::dotenv().ok();
 
@@ -85,6 +86,15 @@ async fn main() -> Result<()> {
 
     println!("Listening on http://{address}");
     return server.run().await;
+}
+
+#[actix_web::main]
+async fn main() -> ExitCode {
+    if let Err(e) = run().await {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    return ExitCode::SUCCESS;
 }
 
 // Bearer Token Verification

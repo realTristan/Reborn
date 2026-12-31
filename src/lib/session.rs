@@ -8,7 +8,7 @@ use super::{discord, global, platform, system::System, user::User, zip::Zip};
 use serde_json::{Value, json};
 use std::fmt::Display;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 // The first report is sent after 10 seconds, and then once a minute
@@ -111,6 +111,10 @@ impl Session {
         return self.channels.stop.recv_timeout(duration) == Err(RecvTimeoutError::Timeout);
     }
 
+    fn is_stopped(&self) -> bool {
+        return self.channels.stop.try_recv() == Err(TryRecvError::Disconnected);
+    }
+
     fn read_presses(&mut self) {
         for press in self.channels.presses.try_iter() {
             self.checks.add_press(press);
@@ -144,6 +148,12 @@ impl Session {
             None => (Value::Null, Vec::new()),
         };
         let adapters = platform::read_adapters();
+
+        // Reading all of this can take a moment. If the user pressed stop, there can't be a
+        // screenshot anymore, and what happened before that is in the stop message
+        if self.is_stopped() {
+            return;
+        }
         let (input, findings) = self.checks.check_activity(&processes, &adapters);
 
         let report: Vec<u8> = create_report_file(info, &input, &findings);
@@ -224,7 +234,7 @@ impl Session {
 
         self.log(match kind {
             ReportKind::Start => "The host was told that you started",
-            ReportKind::Data => "Sent a report and a screenshot",
+            ReportKind::Data => "Sent a report",
             ReportKind::Stop => "The host was told that you stopped",
         });
 
@@ -243,6 +253,7 @@ impl Session {
     // Without a valid token nothing can be sent, so the session ends
     fn handle_rejected(&mut self, kind: ReportKind, reason: &str) {
         self.outbox.remove();
+        self.update(Update::Connected(true));
 
         if reason == INVALID_TOKEN {
             self.log("The vac token is wrong or expired. Ask the host for a new one");
@@ -257,7 +268,7 @@ impl Session {
     }
 
     // Add a copy of the report to the zip file
-    fn save_data(&mut self, report: &[u8], screenshot: Option<&[u8]>) {
+    fn save_data(&self, report: &[u8], screenshot: Option<&[u8]>) {
         let name: String = global::get_date_time();
         self.save_file(&format!("{name}.json"), report);
 
@@ -266,23 +277,20 @@ impl Session {
         }
     }
 
-    fn save_file(&mut self, name: &str, data: &[u8]) {
-        if let Some(zip) = &mut self.zip {
+    fn save_file(&self, name: &str, data: &[u8]) {
+        if let Some(zip) = &self.zip {
             let saved = zip.add_file(name, data);
             self.check("save the data", saved);
         }
     }
 
-    fn finish_zip(&mut self) {
+    fn finish_zip(&self) {
         let history: String = self.checks.history().to_string();
         self.save_file(FINDINGS_FILE, history.as_bytes());
 
-        let Some(zip) = self.zip.take() else {
-            return;
-        };
-
-        if let Some(path) = self.check("save the zip file", zip.finish()) {
-            self.log(format!("Saved a copy of the data to {}", path.display()));
+        if let Some(zip) = &self.zip {
+            let path = zip.path.display();
+            self.log(format!("Saved a copy of the data to {path}"));
         }
     }
 
@@ -316,4 +324,63 @@ fn create_report_file(mut info: Value, input: &InputSummary, findings: &[Finding
     info["input"] = input.to_json();
     info["findings"] = json!(findings);
     return info.to_string().into_bytes();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lib::detection::input::Device;
+    use std::sync::mpsc;
+
+    fn create_session() -> (Session, Sender<()>, Receiver<Update>) {
+        let user = User {
+            name: String::from("tristan"),
+            bearer: String::from("hwid"),
+        };
+        let (stop_sender, stop) = mpsc::channel();
+        let (updates, update_receiver) = mpsc::channel();
+        let (_, presses) = mpsc::channel();
+
+        let channels = Channels {
+            stop,
+            presses,
+            updates,
+        };
+        let session = Session::new(user, "a".repeat(64), channels, None);
+        return (session, stop_sender, update_receiver);
+    }
+
+    #[test]
+    fn nothing_is_captured_after_stop() {
+        let (mut session, stop, _updates) = create_session();
+        session.add_data_report(None);
+        assert_eq!(session.outbox.len(), 1);
+
+        session.checks.add_press(Press {
+            device: Device::Mouse,
+            slot: 0,
+            time: Duration::ZERO,
+            injected: false,
+        });
+        drop(stop);
+        session.add_data_report(None);
+        assert_eq!(session.outbox.len(), 1);
+
+        // The host still gets what happened before stop was pressed
+        let (input, _) = session.checks.check_activity(&[], &[]);
+        assert_eq!(input.mouse.presses, 1);
+    }
+
+    #[test]
+    fn a_rejected_report_means_that_the_server_is_back() {
+        let (mut session, _stop, updates) = create_session();
+        session.handle_unavailable("offline");
+        session.handle_rejected(ReportKind::Data, "Failed to send message");
+
+        let connected = updates.try_iter().filter_map(|update| match update {
+            Update::Connected(is_connected) => Some(is_connected),
+            Update::Log(_) => None,
+        });
+        assert_eq!(connected.last(), Some(true));
+    }
 }

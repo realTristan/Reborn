@@ -9,8 +9,10 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 const DEFAULT_API_URL: &str = "http://localhost:8080";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+// A report with a large screenshot has to fit in this with an upload speed of 1 Mbit/s
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
 const OFFLINE: &str = "Could not connect to the Reborn server";
 const WRONG_CLOCK: &str = "The clock of your computer is wrong. Turn on \"Set time automatically\" in the Windows settings and try again";
@@ -63,15 +65,14 @@ fn create_client() -> Client {
 // The get_config() function is used to get a value from the environment (or
 // the .env file). If it isn't set, use the value from when the program was built
 fn get_config(name: &str, built_in: Option<&str>) -> Option<String> {
-    let value: String = match std::env::var(name) {
-        Ok(value) => value,
-        Err(_) => built_in?.to_string(),
-    };
+    let value: String = std::env::var(name).unwrap_or_default();
+    return find_value([&value, built_in.unwrap_or_default()]);
+}
 
-    if value.trim().is_empty() {
-        return None;
-    }
-    return Some(value);
+// Get the first value that isn't empty, such as an unused line of the .env file
+fn find_value(values: [&str; 2]) -> Option<String> {
+    let value = values.into_iter().find(|value| !value.trim().is_empty())?;
+    return Some(value.to_string());
 }
 
 fn get_api_url() -> String {
@@ -133,19 +134,20 @@ fn next_unix_time() -> u64 {
 }
 
 // The send() function is used to send a request to our api. It
-// returns the response body. If the server didn't accept the request
-// because the clock of this computer is wrong, it's sent again.
+// returns the response body. If the server didn't accept the access token, it's sent
+// again with a new one. The clock of this computer can be wrong, or another
+// computer with the same hardware id sent a request during the same second.
 pub fn send(method: Method, path: &str, bearer: &str, body: &Value) -> Result<Value, Error> {
     let resp: Response = send_request(method.clone(), path, bearer, body)?;
     let is_clock_wrong: bool = update_clock(get_date(&resp).as_deref());
     let result = read_response(resp);
 
-    if !is_clock_wrong || !is_invalid_request(&result) {
+    if !is_invalid_request(&result) {
         return result;
     }
 
     let result = read_response(send_request(method, path, bearer, body)?);
-    if is_invalid_request(&result) {
+    if is_clock_wrong && is_invalid_request(&result) {
         return Err(Error::Rejected(WRONG_CLOCK.to_string()));
     }
     return result;
@@ -183,12 +185,14 @@ fn is_invalid_request(result: &Result<Value, Error>) -> bool {
 // Get the response body, or the error message from the server
 fn read_response(resp: Response) -> Result<Value, Error> {
     let status: StatusCode = resp.status();
-    let body: Value = resp.json().unwrap_or_default();
+    let body = resp.json::<Value>();
 
+    // The login page of a public Wi-Fi network also returns a successful response
     if status.is_success() {
-        return Ok(body);
+        return body.map_err(|_| Error::Unavailable(INVALID_RESPONSE.to_string()));
     }
 
+    let body: Value = body.unwrap_or_default();
     let message: String = body["response"]
         .as_str()
         .unwrap_or(INVALID_RESPONSE)
@@ -206,6 +210,8 @@ fn can_try_again(status: StatusCode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
 
     // This is a single test because the clock is shared with the other tests
     #[test]
@@ -234,5 +240,40 @@ mod tests {
         );
         assert_eq!(get_config("REBORN_NOT_SET", Some("")), None);
         assert_eq!(get_config("REBORN_NOT_SET", None), None);
+        assert_eq!(find_value([" ", "built in"]).as_deref(), Some("built in"));
+        assert_eq!(find_value(["set", "built in"]).as_deref(), Some("set"));
+    }
+
+    // Start a server that returns the response once, and read it
+    fn read_raw(raw: &'static str) -> Result<Value, Error> {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]);
+            stream.write_all(raw.as_bytes()).unwrap();
+        });
+
+        let client = Client::builder().no_proxy().build().unwrap();
+        let resp = client.get(url).send().unwrap();
+        thread.join().unwrap();
+        return read_response(resp);
+    }
+
+    #[test]
+    fn responses() {
+        let ok = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+        assert_eq!(read_raw(ok), Ok(serde_json::json!({})));
+
+        // The report didn't arrive, so it has to be sent again
+        let other_website = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\n<html>";
+        assert!(matches!(
+            read_raw(other_website),
+            Err(Error::Unavailable(_))
+        ));
+
+        let rejected = "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n";
+        assert!(matches!(read_raw(rejected), Err(Error::Rejected(_))));
     }
 }

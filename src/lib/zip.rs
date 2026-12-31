@@ -1,35 +1,33 @@
 use super::global;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zip::{ZipWriter, result::ZipError, write::SimpleFileOptions};
 
-// A copy of the data that's sent to discord. It's
-// saved in the folder that the program was started from.
+// A copy of the data that's sent to discord. It's saved in the folder that the
+// program was started from. The file is finished after every change, so that
+// it can still be opened if the computer is turned off while playing.
 pub struct Zip {
     pub path: PathBuf,
-    data: ZipWriter<File>,
 }
 
 impl Zip {
     // Initialize and create a new zip file
-    pub fn new(folder: &Path) -> Result<Self, std::io::Error> {
+    pub fn new(folder: &Path) -> Result<Self, ZipError> {
         let path: PathBuf = folder.join(format!("reborn_{}.zip", global::get_date_time()));
-        let data = ZipWriter::new(File::create(&path)?);
-        return Ok(Self { path, data });
+        ZipWriter::new(File::create(&path)?).finish()?;
+        return Ok(Self { path });
     }
 
     // Add a file to the zip file
-    pub fn add_file(&mut self, name: &str, buf: &[u8]) -> Result<(), ZipError> {
-        self.data.start_file(name, SimpleFileOptions::default())?;
-        self.data.write_all(buf)?;
-        return Ok(());
-    }
+    pub fn add_file(&self, name: &str, buf: &[u8]) -> Result<(), ZipError> {
+        let file: File = OpenOptions::new().read(true).write(true).open(&self.path)?;
+        let mut data = ZipWriter::new_append(file)?;
 
-    // Finish writing the zip file. It can't be opened without this
-    pub fn finish(self) -> Result<PathBuf, ZipError> {
-        self.data.finish()?;
-        return Ok(self.path);
+        data.start_file(name, SimpleFileOptions::default())?;
+        data.write_all(buf)?;
+        data.finish()?;
+        return Ok(());
     }
 }
 
@@ -41,11 +39,11 @@ mod tests {
     #[test]
     fn creates_a_readable_zip() {
         let folder = std::env::temp_dir();
-        let mut zip = Zip::new(&folder).unwrap();
+        let zip = Zip::new(&folder).unwrap();
         zip.add_file("a.json", b"{}").unwrap();
 
         // The name can't have a colon on Windows
-        let path = zip.finish().unwrap();
+        let path = zip.path;
         let name = path.file_name().unwrap().to_str().unwrap();
         assert!(!name.contains(':'));
 
@@ -59,5 +57,20 @@ mod tests {
         drop(archive);
         std::fs::remove_file(path).unwrap();
         assert_eq!(text, "{}");
+    }
+
+    // The computer can be turned off at any time
+    #[test]
+    fn is_readable_after_every_file() {
+        let folder = std::env::temp_dir().join(format!("reborn-zip-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let zip = Zip::new(&folder).unwrap();
+
+        for count in 1..=3 {
+            zip.add_file(&format!("{count}.json"), b"{}").unwrap();
+            let archive = zip::ZipArchive::new(File::open(&zip.path).unwrap()).unwrap();
+            assert_eq!(archive.len(), count);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

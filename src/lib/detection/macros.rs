@@ -47,6 +47,9 @@ impl InputSummary {
 struct DeviceActivity {
     counts: Counts,
     signal: Option<Signal>,
+
+    // Whether a program sent the presses that the signal is about
+    is_signal_injected: bool,
 }
 
 // Finds macros and auto clickers from the timing of the presses
@@ -72,6 +75,7 @@ impl MacroDetector {
         activity.counts.injected += u32::from(press.injected);
         activity.counts.fastest_rate = activity.counts.fastest_rate.max(rate);
         activity.signal = get_strongest(activity.signal, signal);
+        activity.is_signal_injected |= signal.is_some() && press.injected;
     }
 
     // Get what was counted and found since this was last called
@@ -115,18 +119,16 @@ fn check_activity(
     activity: &DeviceActivity,
     has_auto_clicker: bool,
 ) -> Option<Finding> {
-    let is_injected: bool = activity.counts.injected >= MIN_INJECTED;
-
     if let Some(signal) = activity.signal {
         return Some(create_timing_finding(
             device,
             signal,
-            is_injected,
+            activity.is_signal_injected,
             has_auto_clicker,
         ));
     }
 
-    if is_injected {
+    if activity.counts.injected >= MIN_INJECTED {
         return Some(create_injected_finding(device, activity.counts.injected));
     }
     return None;
@@ -248,6 +250,25 @@ mod tests {
 
         let (_, findings) = click(Device::Mouse, 100, false).take(&[AUTO_CLICKER]);
         assert_eq!(findings[0].severity, Severity::Likely);
+    }
+
+    // Software that remaps other keys doesn't say anything about this one
+    #[test]
+    fn other_injected_presses_are_not_a_second_sign() {
+        let mut detector = click(Device::Keyboard, 100, false);
+
+        for i in 0..MIN_INJECTED {
+            detector.add(Press {
+                device: Device::Keyboard,
+                slot: 1,
+                time: Duration::from_secs(20) + Duration::from_millis(700) * i * i,
+                injected: true,
+            });
+        }
+
+        let (_, findings) = detector.take(&[]);
+        assert_eq!(findings[0].severity, Severity::Suspicious);
+        assert!(!findings[0].reason.contains("sent by a program"));
     }
 
     #[test]

@@ -42,16 +42,18 @@ pub struct Outbox {
 }
 
 impl Outbox {
-    // Add a report. Returns false if an old one had to be removed. The
-    // first one is kept, because the session can't start without it
+    // Add a report. Returns false if the oldest one had to be removed
     pub fn add(&mut self, report: Report) -> bool {
         self.reports.push_back(report);
 
-        if self.reports.len() > MAX_REPORTS {
-            self.reports.remove(1);
-            return false;
+        if self.reports.len() <= MAX_REPORTS {
+            return true;
         }
-        return true;
+
+        // The start is kept, because the session can't start without it
+        let is_start: bool = self.reports[0].kind == ReportKind::Start;
+        self.reports.remove(usize::from(is_start));
+        return false;
     }
 
     // Get the next report, unless it's too early to connect again
@@ -145,5 +147,18 @@ mod tests {
         assert_eq!(outbox.next(now).unwrap().kind, ReportKind::Start);
         outbox.remove();
         assert_eq!(outbox.next(now).unwrap().message, 2);
+    }
+
+    // The start was already sent, so the first report is just the oldest one
+    #[test]
+    fn keeps_the_newest_reports() {
+        let mut outbox = Outbox::default();
+
+        for number in 0..=MAX_REPORTS {
+            outbox.add(create_report(ReportKind::Data, number));
+        }
+
+        assert_eq!(outbox.len(), MAX_REPORTS);
+        assert_eq!(outbox.next(Instant::now()).unwrap().message, 1);
     }
 }

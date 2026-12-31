@@ -95,7 +95,7 @@ impl Reading {
         let is_empty: bool = is_placeholder(value);
 
         for bios_value in &self.from_bios {
-            let is_same: bool = normalize(bios_value) == normalize(value);
+            let is_same: bool = get_characters(bios_value) == get_characters(value);
             let are_both_empty: bool = is_empty && is_placeholder(bios_value);
 
             if is_same || are_both_empty {
@@ -162,6 +162,13 @@ impl Hardware {
     }
 }
 
+// Get the letters and numbers of a serial number. Windows and the BIOS don't
+// always return the other symbols the same way, which isn't the player's fault
+fn get_characters(value: &str) -> String {
+    let characters = value.chars().filter(char::is_ascii_alphanumeric);
+    return characters.collect::<String>().to_uppercase();
+}
+
 fn hash_part(key: &str, value: &str) -> Value {
     return json!(sha256::digest(format!("reborn:{key}:{value}")));
 }
@@ -204,6 +211,14 @@ mod tests {
         let codes: Vec<&str> = findings.iter().map(|f| f.code.as_str()).collect();
         assert_eq!(codes, ["hardware_mismatch_board", "hardware_mismatch_bios"]);
         assert_eq!(findings[0].severity, Severity::Suspicious);
+    }
+
+    // Windows and the BIOS don't use the same character set for the other symbols
+    #[test]
+    fn only_compares_letters_and_numbers() {
+        let mut hardware = create_hardware();
+        hardware.readings[1] = create_reading(Part::Board, "ÿBOARD-1 ", "\u{fffd}board 1");
+        assert_eq!(hardware.check(), []);
     }
 
     #[test]

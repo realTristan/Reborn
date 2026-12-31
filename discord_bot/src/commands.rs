@@ -127,7 +127,7 @@ mod tests {
     #[tokio::test]
     async fn reads_the_options() {
         // Nothing is running on this port
-        let api = Api::new("http://127.0.0.1:1", String::from("secret")).unwrap();
+        let api = Api::new("http://127.0.0.1:1", "discord token").unwrap();
         let token = "a".repeat(64);
 
         let commands = [

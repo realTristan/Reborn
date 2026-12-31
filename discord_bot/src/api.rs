@@ -13,8 +13,6 @@ const TIME_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 const TOKEN_LENGTH: usize = 64;
 
 const MILLIS_PER_SECOND: i64 = 1000;
-const MILLIS_PER_MINUTE: i64 = 60 * MILLIS_PER_SECOND;
-const MINUTES_PER_HOUR: i64 = 60;
 
 // The users that already sent a request during the current second
 #[derive(Default)]
@@ -44,7 +42,7 @@ pub struct Api {
 }
 
 impl Api {
-    pub fn new(url: &str, secret: String) -> Result<Self, reqwest::Error> {
+    pub fn new(url: &str, discord_token: &str) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()?;
@@ -52,7 +50,7 @@ impl Api {
         return Ok(Self {
             client,
             url: url.trim_end_matches('/').to_string(),
-            secret,
+            secret: create_secret(discord_token),
             last_requests: Mutex::default(),
         });
     }
@@ -68,7 +66,9 @@ impl Api {
         let token: &str = resp["token"]
             .as_str()
             .ok_or("Invalid response from the server")?;
-        return Ok(format!("New token: `{token}`\nIt expires in 24 hours."));
+        return Ok(format!(
+            "New token: `{token}`\nGive this to the players. Their reports are sent to this channel for the next 24 hours, so the bot needs the Send Messages, Embed Links and Attach Files permissions in here."
+        ));
     }
 
     // Delete a token that was created by the provided user
@@ -154,6 +154,12 @@ async fn read_response(resp: Response) -> Result<Value, String> {
     return Err(message.to_string());
 }
 
+// The server creates the same secret. It isn't the one from the
+// program, because every player could create tokens with that
+fn create_secret(discord_token: &str) -> String {
+    return sha256::digest(format!("reborn:bot:{discord_token}"));
+}
+
 // The path of a token. The token is typed by an user, so
 // make sure that it can't be used to access another endpoint
 fn get_token_path(token: &str) -> Result<String, String> {
@@ -171,14 +177,13 @@ fn format_info(body: &Value) -> String {
     let channel: &Value = &body["channel"];
     let created_at: i64 = body["created_at"].as_i64().unwrap_or(0) / MILLIS_PER_SECOND;
 
-    let expires_in: i64 = body["expires_in"].as_i64().unwrap_or(0) / MILLIS_PER_MINUTE;
-    let hours: i64 = expires_in / MINUTES_PER_HOUR;
-    let minutes: i64 = expires_in % MINUTES_PER_HOUR;
+    let expires_in: i64 = body["expires_in"].as_i64().unwrap_or(0) / MILLIS_PER_SECOND;
+    let expires_at: i64 = get_unix_time() as i64 + expires_in;
 
     let lines = [
         format!("Channel: <#{channel}>"),
         format!("Created: <t:{created_at}:f>"),
-        format!("Expires in: {hours} hours and {minutes} minutes"),
+        format!("Expires: <t:{expires_at}:R>"),
     ];
     return lines.join("\n");
 }
@@ -207,7 +212,7 @@ mod tests {
     const OFFLINE_URL: &str = "http://127.0.0.1:1/";
 
     fn create_api() -> Api {
-        return Api::new(OFFLINE_URL, String::from("secret")).unwrap();
+        return Api::new(OFFLINE_URL, "discord token").unwrap();
     }
 
     #[test]
@@ -216,6 +221,15 @@ mod tests {
         assert_eq!(
             generate_access_token("bearer", 100, "secret"),
             sha256::digest("bearer:100:secret")
+        );
+    }
+
+    // The server has the same test
+    #[test]
+    fn secret() {
+        assert_eq!(
+            create_secret("discord token"),
+            sha256::digest("reborn:bot:discord token")
         );
     }
 
@@ -238,13 +252,13 @@ mod tests {
         let body = json!({
             "channel": 5,
             "created_at": 1700000000000_i64,
-            "expires_in": 90 * MILLIS_PER_MINUTE
+            "expires_in": MILLIS_PER_SECOND
         });
+        let info = format_info(&body);
 
-        assert_eq!(
-            format_info(&body),
-            "Channel: <#5>\nCreated: <t:1700000000:f>\nExpires in: 1 hours and 30 minutes"
-        );
+        // Discord shows how long it takes until this time
+        assert!(info.starts_with("Channel: <#5>\nCreated: <t:1700000000:f>\nExpires: <t:"));
+        assert!(info.ends_with(":R>"));
     }
 
     #[tokio::test]

@@ -73,10 +73,9 @@ async fn run() -> Result<(), String> {
     dotenvy::dotenv().ok();
 
     let token: String = env("DISCORD_TOKEN")?;
-    let secret: String = env("SUPER_SECRET_CODE")?;
     let url: String = std::env::var("API_URL").unwrap_or_else(|_| DEFAULT_API_URL.to_string());
 
-    let api = Api::new(&url, secret).map_err(|e| e.to_string())?;
+    let api = Api::new(&url, &token).map_err(|e| e.to_string())?;
     let handler = Handler { api };
 
     // The bot only uses slash commands, which don't need any message intents

@@ -33,8 +33,8 @@ fn get_username(body: &Value) -> Result<String, http::Error> {
     return Ok(username.to_string());
 }
 
-// Accounts from before the hardware was compared don't have
-// any parts yet, so those are saved the first time
+// This also happens after every login, because the parts have to be
+// saved again if the key of the hashes was lost
 async fn save_hardware(services: &Services, user: &User, body: &Value) -> Result<(), http::Error> {
     let parts: Parts = hardware::parse_parts(body, &services.hasher);
 

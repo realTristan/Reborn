@@ -551,9 +551,9 @@ async fn same_computer_with_another_account() {
     assert!(!findings.contains(&"same_computer".to_string()));
 }
 
-// Accounts from before the migration don't have any parts
+// Accounts don't have any parts if the key of the hashes was lost
 #[actix_web::test]
-async fn existing_accounts_get_the_hashes_when_they_login() {
+async fn accounts_without_hashes_get_them_when_they_login() {
     let mut api = TestApi::new().await;
     let token: String = api.create_token("host", 5).await;
     let hwid: String = create_bearer("tristan");

@@ -20,10 +20,12 @@ Nothing is watched or sent before you press Start or after you press Stop, other
 
 When you log in, register or press Start, the program sends hashes of the hardware ids of your computer.
 
-When you press Stop, the host gets one last message with the counts and findings from before that. While it's running, the host gets these every minute:
+While it's running, the host gets these every minute:
 - Your running programs, hardware information and a screenshot of your main monitor
 - How many times you clicked and pressed keys, how many a program sent, and the fastest speed. **Which keys you press, what you type and where your mouse is are never saved or sent.** The program only uses them to know if two presses are from the same key
 - The findings of the checks below
+
+When you press Stop, the host gets one last message with the counts and findings from before that.
 
 A copy of every report and all of the findings is saved to a zip file in the folder that the program was started from. If the connection is lost, the program keeps the last 10 reports and sends them when the server is back. The zip file always has all of them, even if the computer was turned off while playing.
 

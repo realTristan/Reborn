@@ -28,6 +28,9 @@ const ANY_PORT: &str = "127.0.0.1:0";
 const MISSING_CHANNEL: i64 = 404;
 const BUSY_CHANNEL: i64 = 503;
 
+// The first message in this channel has to wait
+const LIMITED_CHANNEL: i64 = 429;
+
 // A message that was sent to the fake discord api
 struct SentMessage {
     path: String,
@@ -48,6 +51,17 @@ async fn fake_discord_endpoint(
 
     if path.contains(&format!("/{BUSY_CHANNEL}/")) {
         return HttpResponse::ServiceUnavailable().finish();
+    }
+
+    let is_first: bool = last.lock().unwrap().is_none();
+    if is_first && path.contains(&format!("/{LIMITED_CHANNEL}/")) {
+        *last.lock().unwrap() = Some(SentMessage {
+            path,
+            form: String::new(),
+        });
+        return HttpResponse::TooManyRequests()
+            .insert_header(("Retry-After", "0.2"))
+            .finish();
     }
 
     let form: String = String::from_utf8_lossy(&body).to_string();
@@ -465,6 +479,19 @@ async fn offline_discord_can_be_tried_again() {
 
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body["response"], "Discord is not available");
+}
+
+// Discord only accepts a few messages at once, and everyone in a
+// tournament starts at the same time. The message is sent again right away
+#[actix_web::test]
+async fn waits_for_the_rate_limit_of_discord() {
+    let mut api = TestApi::new().await;
+    let token: String = api.create_token("host", LIMITED_CHANNEL).await;
+    api.register("tristan", json!({})).await;
+    api.send_message("tristan", &token).await;
+
+    let sent = api.last_message.lock().unwrap().take().unwrap();
+    assert!(sent.form.contains("\"author\":{\"name\":\"tristan\"}"));
 }
 
 #[actix_web::test]

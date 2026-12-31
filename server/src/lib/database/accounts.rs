@@ -26,11 +26,12 @@ impl Database {
         username: &str,
         hwid: &str,
     ) -> Result<bool, sqlx::Error> {
-        // This is a single query so that two requests at the
+        // Someone could look like another player with different letter cases, so
+        // those are ignored. This is a single query so that two requests at the
         // same time can't both register the same username
         let query = sqlx::query(
             "INSERT INTO users (username, hwid) SELECT ?1, ?2
-             WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = ?1 OR hwid = ?2)",
+             WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = ?1 COLLATE NOCASE OR hwid = ?2)",
         )
         .bind(username)
         .bind(hwid)
@@ -50,6 +51,7 @@ mod tests {
         let accounts = [
             ("tristan", "hwid1", true),
             ("tristan", "hwid2", false),
+            ("Tristan", "hwid2", false),
             ("other", "hwid1", false),
         ];
 

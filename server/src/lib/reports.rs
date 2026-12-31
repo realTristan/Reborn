@@ -71,7 +71,7 @@ impl Report {
         self.message.add_findings(&findings);
         services
             .discord
-            .send_message(self.token.channel, self.message)
+            .send_message(self.token.channel, &self.message)
             .await
             .map_err(create_send_error)?;
 

@@ -20,12 +20,12 @@ Nothing is watched or sent before you press Start or after you press Stop, other
 
 When you log in, register or press Start, the program sends hashes of the hardware ids of your computer.
 
-While it's running, the host gets these every minute:
+When you press Stop, the host gets one last message with the counts and findings from before that. While it's running, the host gets these every minute:
 - Your running programs, hardware information and a screenshot of your main monitor
 - How many times you clicked and pressed keys, how many a program sent, and the fastest speed. **Which keys you press, what you type and where your mouse is are never saved or sent.** The program only uses them to know if two presses are from the same key
 - The findings of the checks below
 
-A copy of every report and all of the findings is saved to a zip file in the folder that the program was started from. If the connection is lost, the program keeps the last 10 reports and sends them when the server is back.
+A copy of every report and all of the findings is saved to a zip file in the folder that the program was started from. If the connection is lost, the program keeps the last 10 reports and sends them when the server is back. The zip file always has all of them, even if the computer was turned off while playing.
 
 ## Findings
 Every finding has a reason, and one of these:
@@ -72,7 +72,9 @@ cargo run --release
 ```
 This creates `database.sqlite` and listens on http://127.0.0.1:8080. It also creates `hash.key`, the secret key for the hashes. Never share it, and keep it together with your backups of the database. If it's lost the accounts still work, but the hardware ids have to be saved again.
 
-To let other computers connect, put it behind a reverse proxy with HTTPS and set `API_URL` for the program and the discord bot. Set `TRUSTED_PROXIES` in `server/.env` to the ip address of the proxy (`127.0.0.1` if it's on the same computer), and make sure that it sends the `X-Forwarded-For` header. Without this, the server skips the checks for ip addresses.
+To let other computers connect, put it behind a reverse proxy with HTTPS and set `API_URL` for the program and the discord bot. Set `TRUSTED_PROXIES` in `server/.env` to the ip address of the proxy (`127.0.0.1` if it's on the same computer), and make sure that it sends the `X-Forwarded-For` header. Without this, the server skips the checks and limits for ip addresses.
+
+The reports have a screenshot in them, so the proxy has to allow requests of 16 MB. The limit of nginx is only 1 MB by default, which can be changed with `client_max_body_size 16m;`.
 
 ## 3. Start the discord bot
 Invite the bot to your server with the `bot` and `applications.commands` scopes, and the Send Messages, Embed Links and Attach Files permissions. Then start it:
@@ -108,6 +110,8 @@ SIMULATED_SESSIONS=5000 cargo test --release players -- --nocapture
 # Discord Bot
 The discord bot is used to create new vac tokens, delete tokens, and to get a token's information. Each of these functions can be called by the tournament host
 in their corresponding discord server. By default, only members with the Manage Channels permission can use them. The tokens expire after 24 hours.
+
+Discord accepts around one message a second in a channel, and every player sends one a minute. With more than 40 players, create tokens in more than one channel.
 ## Create a Token
 ```go
 /token create
@@ -142,7 +146,7 @@ HEADERS: {
     access_token: SHA256("{authorization}:{time_in_seconds}:{secret_key}")
 }
 BODY: {
-    username: "the username provided by the user, 3 to 16 letters and numbers",
+    username: "the username provided by the user, 3 to 16 letters and numbers. The letter case doesn't make it a different name",
     identifier: "user hardware id, the same as the authorization header",
     hardware: "optional, the hashes of the parts (see below)"
 }

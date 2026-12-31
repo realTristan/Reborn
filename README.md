@@ -54,6 +54,11 @@ Each folder has its own tests. From the main folder (use Git Bash on Windows):
 ```
 cargo test && (cd server && cargo test) && (cd discord_bot && cargo test)
 ```
+The code style is checked with rustfmt and clippy. Run these in each folder:
+```
+cargo fmt
+cargo clippy --all-targets
+```
 
 # Discord Bot
 The discord bot is used to create new vac tokens, delete tokens, and to get a token's information. Each of these functions can be called by the tournament host

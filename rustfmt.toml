@@ -1,0 +1,7 @@
+# The code style for the program, server and discord bot. Run "cargo fmt" in each folder.
+edition = "2024"
+max_width = 100
+
+# Always put the body of an if or a let-else on its own line
+single_line_if_else_max_width = 0
+single_line_let_else_max_width = 0

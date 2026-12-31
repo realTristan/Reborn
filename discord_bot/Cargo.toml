@@ -1,11 +1,13 @@
 [package]
 name = "reborn_bot"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.95"
 
 [dependencies]
-lazy_static = "1.4.0"
-reqwest = "0.11"
-serenity = "0.11"
-tokio = { version = "1.21.1", features = ["macros", "rt-multi-thread", "time"] }
-sha256 = "1.1.1"
+dotenvy = "0.15"
+reqwest = { version = "0.13", default-features = false, features = ["charset", "http2", "native-tls", "system-proxy", "json"] }
+serde_json = "1.0"
+serenity = { version = "0.12", default-features = false, features = ["builder", "cache", "client", "gateway", "http", "model", "native_tls_backend"] }
+sha256 = { version = "1.6", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

@@ -20,3 +20,11 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 xcap = "0.11"
+
+[lints.clippy]
+# Functions always end with "return"
+needless_return = "allow"
+# Use if and else for booleans, and keep the functions small
+match_bool = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"

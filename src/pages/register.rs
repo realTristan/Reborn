@@ -1,5 +1,5 @@
-use crate::{App, Page};
-use iced::widget::{button, center, column, text, text_input, Button};
+use crate::app::{App, Page};
+use iced::widget::{Button, button, center, column, text, text_input};
 use iced::{Center, Element, Fill};
 
 // Render the register page widget
@@ -26,7 +26,11 @@ pub fn render(page: &Page) -> Element<'_, App> {
     // This shows when the user provides an invalid username
     // or when the server returns an error
     if !page.error.is_empty() {
-        col = col.push(text(&page.error).size(14).align_x(Center).style(text::danger));
+        let error = text(&page.error)
+            .size(14)
+            .align_x(Center)
+            .style(text::danger);
+        col = col.push(error);
     }
     return center(col.push(register_button(page))).into();
 }
@@ -34,8 +38,12 @@ pub fn render(page: &Page) -> Element<'_, App> {
 // Register button. This is used to register the user with the name
 // they provided. It's disabled while waiting for the server
 fn register_button(page: &Page) -> Button<'_, App> {
-    return button(text("Register").width(Fill).align_x(Center))
-        .on_press_maybe((!page.loading).then_some(App::RegisterPressed))
+    let button = button(text("Register").width(Fill).align_x(Center))
         .padding(10)
         .width(Fill);
+
+    if page.loading {
+        return button;
+    }
+    return button.on_press(App::RegisterPressed);
 }

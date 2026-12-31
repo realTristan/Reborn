@@ -1,12 +1,14 @@
 use super::global;
-use std::{fs::File, io::Write, path::{Path, PathBuf}};
-use zip::{result::ZipError, write::SimpleFileOptions, ZipWriter};
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use zip::{ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 // A copy of the data that's sent to discord. It's
 // saved in the folder that the program was started from.
 pub struct Zip {
     pub path: PathBuf,
-    data: ZipWriter<File>
+    data: ZipWriter<File>,
 }
 
 impl Zip {
@@ -20,7 +22,8 @@ impl Zip {
     // Add a file to the zip file
     pub fn add_file(&mut self, name: &str, buf: &[u8]) -> Result<(), ZipError> {
         self.data.start_file(name, SimpleFileOptions::default())?;
-        return Ok(self.data.write_all(buf)?);
+        self.data.write_all(buf)?;
+        return Ok(());
     }
 
     // Finish writing the zip file. It can't be opened without this
@@ -40,12 +43,19 @@ mod tests {
         let folder = std::env::temp_dir();
         let mut zip = Zip::new(&folder).unwrap();
         zip.add_file("a.json", b"{}").unwrap();
+
+        // The name can't have a colon on Windows
         let path = zip.finish().unwrap();
-        assert!(!path.file_name().unwrap().to_str().unwrap().contains(':'));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(!name.contains(':'));
 
         let mut archive = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
         let mut text = String::new();
-        archive.by_name("a.json").unwrap().read_to_string(&mut text).unwrap();
+        archive
+            .by_name("a.json")
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
         drop(archive);
         std::fs::remove_file(path).unwrap();
         assert_eq!(text, "{}");

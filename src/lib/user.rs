@@ -1,5 +1,12 @@
 use super::{auth, http};
 use reqwest::Method;
+use serde_json::json;
+
+const MIN_NAME_LENGTH: usize = 3;
+const MAX_NAME_LENGTH: usize = 16;
+
+// The response of the server when the hwid isn't registered
+const NOT_REGISTERED: &str = "Invalid user";
 
 #[derive(Debug, Clone)]
 pub struct User {
@@ -11,18 +18,24 @@ pub struct User {
 pub fn is_valid_name(name: &str) -> Result<(), String> {
     // If name is too short
     let length: usize = name.chars().count();
-    if length < 3 {
-        return Err(String::from("Username must be at least 3 characters long"));
+    if length < MIN_NAME_LENGTH {
+        return Err(format!(
+            "Username must be at least {MIN_NAME_LENGTH} characters long"
+        ));
     }
 
     // If name is too long
-    if length > 16 {
-        return Err(String::from("Username cannot be longer than 16 characters"));
+    if length > MAX_NAME_LENGTH {
+        return Err(format!(
+            "Username cannot be longer than {MAX_NAME_LENGTH} characters"
+        ));
     }
 
     // If name contains any non-alphanumeric characters
     if !name.chars().all(char::is_alphanumeric) {
-        return Err(String::from("Username can only contain alphanumeric characters"));
+        return Err(String::from(
+            "Username can only contain alphanumeric characters",
+        ));
     }
     return Ok(());
 }
@@ -31,22 +44,23 @@ pub fn is_valid_name(name: &str) -> Result<(), String> {
 // users hwid. Returns None if the hwid isn't registered yet.
 pub fn login() -> Result<Option<User>, String> {
     let bearer: String = auth::get_bearer()?;
-    let body = serde_json::json!({"identifier": bearer});
-    return match http::send(Method::POST, "/account/login", &bearer, &body) {
-        Ok(resp) => Ok(Some(User {
-            name: resp["username"].as_str().unwrap_or_default().to_string(),
-            bearer,
-        })),
-        Err(e) if e == "Invalid user" => Ok(None),
-        Err(e) => Err(e),
+    let body = json!({"identifier": bearer});
+
+    let resp = match http::send(Method::POST, "/account/login", &bearer, &body) {
+        Ok(resp) => resp,
+        Err(e) if e == NOT_REGISTERED => return Ok(None),
+        Err(e) => return Err(e),
     };
+
+    let name: String = resp["username"].as_str().unwrap_or_default().to_string();
+    return Ok(Some(User { name, bearer }));
 }
 
 // Register an account to the database
 pub fn register(name: String) -> Result<User, String> {
     is_valid_name(&name)?;
     let bearer: String = auth::get_bearer()?;
-    let body = serde_json::json!({"username": name, "identifier": bearer});
+    let body = json!({"username": name, "identifier": bearer});
     http::send(Method::PUT, "/account/register", &bearer, &body)?;
     return Ok(User { name, bearer });
 }

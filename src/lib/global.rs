@@ -9,7 +9,9 @@ pub fn get_unix_time() -> std::time::Duration {
 // Get the current date and time as a formatted string. This is
 // also used for file names, which can't contain a colon on Windows
 pub fn get_date_time() -> String {
-    return jiff::Timestamp::now().strftime("%Y-%m-%d_%H-%M-%S").to_string();
+    return jiff::Timestamp::now()
+        .strftime("%Y-%m-%d_%H-%M-%S")
+        .to_string();
 }
 
 // Get the date and time as an iso formatted timestamp

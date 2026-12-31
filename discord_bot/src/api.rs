@@ -1,6 +1,38 @@
-use reqwest::Method;
-use serde_json::{json, Value};
-use std::{collections::HashSet, sync::Mutex, time::Duration};
+use reqwest::{Method, Response};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+// How often to check whether the next second has started
+const TIME_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+// The vac tokens are a sha256 hash
+const TOKEN_LENGTH: usize = 64;
+
+const MILLIS_PER_SECOND: i64 = 1000;
+const MILLIS_PER_MINUTE: i64 = 60 * MILLIS_PER_SECOND;
+const MINUTES_PER_HOUR: i64 = 60;
+
+// The users that already sent a request during the current second
+#[derive(Default)]
+struct LastRequests {
+    time: u64,
+    users: HashSet<u64>,
+}
+
+impl LastRequests {
+    // Returns false if the user already sent a request at the provided time
+    fn add(&mut self, user_id: u64, time: u64) -> bool {
+        if self.time != time {
+            self.time = time;
+            self.users.clear();
+        }
+        return self.users.insert(user_id);
+    }
+}
 
 // The Api struct is used to send requests to our
 // private api with the bearer of a discord user
@@ -8,17 +40,17 @@ pub struct Api {
     client: reqwest::Client,
     url: String,
     secret: String,
-
-    // The current second, and the users that already sent a request during it
-    last_requests: Mutex<(u64, HashSet<u64>)>,
+    last_requests: Mutex<LastRequests>,
 }
 
 impl Api {
     pub fn new(url: &str, secret: String) -> Result<Self, reqwest::Error> {
+        let client = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()?;
+
         return Ok(Self {
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()?,
+            client,
             url: url.trim_end_matches('/').to_string(),
             secret,
             last_requests: Mutex::default(),
@@ -28,94 +60,135 @@ impl Api {
     // Create a new token for the provided channel. This token is
     // used in the VAC program to send discord messages.
     pub async fn create_token(&self, user_id: u64, channel_id: u64) -> Result<String, String> {
-        let body = self.send(Method::PUT, "/token", user_id, Some(json!({"channel": channel_id}))).await?;
-        return match body["token"].as_str() {
-            Some(token) => Ok(format!("New token: `{token}`\nIt expires in 24 hours.")),
-            None => Err(String::from("Invalid response from the server")),
-        };
+        let body: Value = json!({"channel": channel_id});
+        let resp: Value = self
+            .send(Method::PUT, "/token", user_id, Some(body))
+            .await?;
+
+        let token: &str = resp["token"]
+            .as_str()
+            .ok_or("Invalid response from the server")?;
+        return Ok(format!("New token: `{token}`\nIt expires in 24 hours."));
     }
 
     // Delete a token that was created by the provided user
     pub async fn delete_token(&self, user_id: u64, token: &str) -> Result<String, String> {
-        self.send(Method::DELETE, &token_path(token)?, user_id, None).await?;
+        let path: String = get_token_path(token)?;
+        self.send(Method::DELETE, &path, user_id, None).await?;
         return Ok(String::from("Deleted token"));
     }
 
     // Get the data of a token
     pub async fn token_info(&self, user_id: u64, token: &str) -> Result<String, String> {
-        let body = self.send(Method::GET, &token_path(token)?, user_id, None).await?;
-        return Ok(format_info(&body));
+        let path: String = get_token_path(token)?;
+        let resp: Value = self.send(Method::GET, &path, user_id, None).await?;
+        return Ok(format_info(&resp));
     }
 
     // The access token of an user only changes once a second and can only be
     // used once. If they already sent a request this second, wait for the next one.
     async fn next_unix_time(&self, user_id: u64) -> u64 {
         loop {
-            let time: u64 = unix_time();
-            {
-                let mut last = self.last_requests.lock().unwrap_or_else(|e| e.into_inner());
-                if last.0 != time {
-                    *last = (time, HashSet::new());
-                }
-                if last.1.insert(user_id) {
-                    return time;
-                }
+            let time: u64 = get_unix_time();
+
+            if self.add_request(user_id, time) {
+                return time;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(TIME_CHECK_INTERVAL).await;
         }
+    }
+
+    // This is a separate function so that the lock isn't kept while waiting
+    fn add_request(&self, user_id: u64, time: u64) -> bool {
+        // If another thread panicked the data is still valid, so it's safe to keep going
+        let mut last_requests = self.last_requests.lock().unwrap_or_else(|e| e.into_inner());
+        return last_requests.add(user_id, time);
     }
 
     // Send a request to the api and return the response body,
     // or the reason why the request failed
-    async fn send(&self, method: Method, path: &str, user_id: u64, body: Option<Value>) -> Result<Value, String> {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        user_id: u64,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
         // Get the bearer token for the discord user
         let bearer: String = sha256::digest(user_id.to_string());
         let time: u64 = self.next_unix_time(user_id).await;
-        let mut req = self.client
+        let access_token: String = generate_access_token(&bearer, time, &self.secret);
+
+        let mut req = self
+            .client
             .request(method, format!("{}{path}", self.url))
-            .header("access_token", generate_access_token(&bearer, time, &self.secret))
+            .header("access_token", access_token)
             .header("authorization", bearer);
+
         if let Some(body) = body {
             req = req.json(&body);
         }
 
-        let resp = req.send().await.map_err(|e| {
-            eprintln!("Failed to send request: {e}");
-            String::from("The Reborn server is not available")
-        })?;
-        let success: bool = resp.status().is_success();
-        let body: Value = resp.json().await.unwrap_or_default();
-        return match success {
-            true => Ok(body),
-            false => Err(body["response"].as_str().unwrap_or("The Reborn server returned an error").to_string()),
+        return match req.send().await {
+            Ok(resp) => read_response(resp).await,
+            Err(e) => {
+                eprintln!("Failed to send request: {e}");
+                Err(String::from("The Reborn server is not available"))
+            }
         };
     }
 }
 
+// Get the response body, or the error message from the server
+async fn read_response(resp: Response) -> Result<Value, String> {
+    let success: bool = resp.status().is_success();
+    let body: Value = resp.json().await.unwrap_or_default();
+
+    if success {
+        return Ok(body);
+    }
+
+    let message: &str = body["response"]
+        .as_str()
+        .unwrap_or("The Reborn server returned an error");
+    return Err(message.to_string());
+}
+
 // The path of a token. The token is typed by an user, so
 // make sure that it can't be used to access another endpoint
-fn token_path(token: &str) -> Result<String, String> {
+fn get_token_path(token: &str) -> Result<String, String> {
     let token: &str = token.trim();
-    return match token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit()) {
-        true => Ok(format!("/token/{token}")),
-        false => Err(String::from("Invalid token")),
-    };
+    let is_hex: bool = token.chars().all(|c| c.is_ascii_hexdigit());
+
+    if token.len() != TOKEN_LENGTH || !is_hex {
+        return Err(String::from("Invalid token"));
+    }
+    return Ok(format!("/token/{token}"));
 }
 
 // Format the token data as a discord message
 fn format_info(body: &Value) -> String {
-    let expires_in: i64 = body["expires_in"].as_i64().unwrap_or(0) / 60000;
-    return format!(
-        "Channel: <#{}>\nCreated: <t:{}:f>\nExpires in: {} hours and {} minutes",
-        body["channel"], body["created_at"].as_i64().unwrap_or(0) / 1000, expires_in / 60, expires_in % 60
-    );
+    let channel: &Value = &body["channel"];
+    let created_at: i64 = body["created_at"].as_i64().unwrap_or(0) / MILLIS_PER_SECOND;
+
+    let expires_in: i64 = body["expires_in"].as_i64().unwrap_or(0) / MILLIS_PER_MINUTE;
+    let hours: i64 = expires_in / MINUTES_PER_HOUR;
+    let minutes: i64 = expires_in % MINUTES_PER_HOUR;
+
+    let lines = [
+        format!("Channel: <#{channel}>"),
+        format!("Created: <t:{created_at}:f>"),
+        format!("Expires in: {hours} hours and {minutes} minutes"),
+    ];
+    return lines.join("\n");
 }
 
 // Get the time in seconds since the unix epoch
-fn unix_time() -> u64 {
-    return std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default().as_secs();
+fn get_unix_time() -> u64 {
+    return SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
 }
 
 // The generate_access_token function is used to generate
@@ -130,6 +203,13 @@ fn generate_access_token(bearer: &str, time: u64, secret: &str) -> String {
 mod tests {
     use super::*;
 
+    // Nothing is running on this port
+    const OFFLINE_URL: &str = "http://127.0.0.1:1/";
+
+    fn create_api() -> Api {
+        return Api::new(OFFLINE_URL, String::from("secret")).unwrap();
+    }
+
     #[test]
     fn access_token() {
         // The program and server have to generate the same token
@@ -142,29 +222,42 @@ mod tests {
     #[test]
     fn token_paths() {
         let token = "a1".repeat(32);
-        assert_eq!(token_path(&format!(" {token} ")), Ok(format!("/token/{token}")));
-        for token in ["", "abc", "../account/login", &"g".repeat(64), &"é".repeat(32)] {
-            assert!(token_path(token).is_err(), "{token}");
+        let path = get_token_path(&format!(" {token} "));
+        assert_eq!(path, Ok(format!("/token/{token}")));
+
+        let not_hex = "g".repeat(TOKEN_LENGTH);
+        let not_ascii = "é".repeat(TOKEN_LENGTH / 2);
+
+        for token in ["", "abc", "../account/login", &not_hex, &not_ascii] {
+            assert!(get_token_path(token).is_err(), "{token}");
         }
     }
 
     #[test]
     fn info() {
+        let body = json!({
+            "channel": 5,
+            "created_at": 1700000000000_i64,
+            "expires_in": 90 * MILLIS_PER_MINUTE
+        });
+
         assert_eq!(
-            format_info(&json!({"channel": 5, "created_at": 1700000000000_i64, "expires_in": 5400000})),
+            format_info(&body),
             "Channel: <#5>\nCreated: <t:1700000000:f>\nExpires in: 1 hours and 30 minutes"
         );
     }
 
     #[tokio::test]
     async fn times_are_not_reused() {
-        let api = Api::new("http://127.0.0.1:1", String::from("secret")).unwrap();
-        assert_ne!(api.next_unix_time(1).await, api.next_unix_time(1).await);
+        let api = create_api();
+        let first = api.next_unix_time(1).await;
+        let second = api.next_unix_time(1).await;
+        assert_ne!(first, second);
     }
 
     #[tokio::test]
     async fn server_not_running() {
-        let api = Api::new("http://127.0.0.1:1/", String::from("secret")).unwrap();
-        assert_eq!(api.create_token(1, 2).await, Err(String::from("The Reborn server is not available")));
+        let error = create_api().create_token(1, 2).await.unwrap_err();
+        assert_eq!(error, "The Reborn server is not available");
     }
 }

@@ -9,7 +9,7 @@ sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "migrate"] }
 # HTTP2, cookies and compression are not used
 actix-web = { version = "4", default-features = false, features = ["macros"] }
 
-# // Secondary Dependencies
+# Secondary Dependencies
 base64 = "0.23"
 dotenvy = "0.15"
 hmac = "0.13"

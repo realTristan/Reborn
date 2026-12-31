@@ -78,7 +78,7 @@ impl Report {
         // If the message couldn't be sent, the same findings are sent the next time
         services
             .db
-            .mark_as_reported(self.user.id, &counts)
+            .mark_as_reported(self.user.id, address, &counts)
             .await
             .map_err(|e| http::server_error("Failed to save the session", e))?;
         return Ok(findings);
@@ -89,7 +89,7 @@ impl Report {
 fn check_addresses(counts: &AddressCounts) -> Vec<Finding> {
     let mut findings: Vec<Finding> = Vec::new();
 
-    if counts.addresses > counts.reported_addresses {
+    if !counts.is_address_reported {
         findings.extend(address::check_address_count(counts.addresses));
     }
 

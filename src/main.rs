@@ -1,4 +1,6 @@
 #![allow(special_module_name)]
+// Without this, Windows also opens a console next to the program
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod lib;

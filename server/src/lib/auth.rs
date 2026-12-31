@@ -15,7 +15,10 @@ const MAX_CLOCK_AHEAD: u64 = 5;
 //                                                                                  //
 //      bearer = SHA256(hardware id) or SHA256(discord user id)                     //
 //                                                                                  //
-//      access_token = SHA256("{bearer}:{time_in_seconds}:{SUPER_SECRET_CODE}")     //
+//      access_token = SHA256("{bearer}:{time_in_seconds}:{secret}")                //
+//                                                                                  //
+//      secret = SUPER_SECRET_CODE for the program                                  //
+//      secret = SHA256("reborn:bot:{DISCORD_TOKEN}") for the discord bot           //
 //                                                                                  //
 //////////////////////////////////////////////////////////////////////////////////////
 pub struct Auth {

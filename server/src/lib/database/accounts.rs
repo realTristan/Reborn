@@ -31,7 +31,7 @@ impl Database {
         // same time can't both register the same username
         let query = sqlx::query(
             "INSERT INTO users (username, hwid) SELECT ?1, ?2
-             WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = ?1 COLLATE NOCASE OR hwid = ?2)",
+             WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = ?1 COLLATE IGNORE_CASE OR hwid = ?2)",
         )
         .bind(username)
         .bind(hwid)
@@ -53,6 +53,8 @@ mod tests {
             ("tristan", "hwid2", false),
             ("Tristan", "hwid2", false),
             ("other", "hwid1", false),
+            ("élodie", "hwid3", true),
+            ("Élodie", "hwid4", false),
         ];
 
         for (username, hwid, expected) in accounts {

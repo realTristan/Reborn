@@ -1,3 +1,16 @@
+CREATE TABLE users (
+    id                  INTEGER PRIMARY KEY NOT NULL,
+    username            TEXT NOT NULL,
+    hwid                TEXT NOT NULL
+);
+CREATE TABLE tokens (
+    id                  INTEGER PRIMARY KEY NOT NULL,       -- id auto increment
+    token               TEXT NOT NULL,                      -- sha256 encoded token
+    channel             INTEGER NOT NULL,                   -- channel id
+    created_by          TEXT NOT NULL,                      -- sha256(creator_user_id + extra_string)
+    created_at          INTEGER NOT NULL                    -- when the token was created. Tokens older than 24 hours are deleted
+);
+
 -- The parts of a computer, to recognize it when the account changes and the other
 -- way around. The hash uses a key that's only on the server (see hash.rs), so
 -- the parts can't be looked up without it. There are no raw values in here.

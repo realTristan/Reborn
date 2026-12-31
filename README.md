@@ -7,13 +7,14 @@ Reborn is a gaming anti-cheat written in Rust and is the successor to Versa, my 
 Reborn never bans or blocks anyone. It tells the tournament host what it found and why, and the host decides what to do with it.
 
 # Program Preview
-The program has two primary screens. The first is the registration screen. When a user registers with their username, they can no longer change it. Their username becomes bound to their hwid. This makes it easier
-to notice someone who changed their hwid to play with another account. The second screen is for token input. As a tournament host, you can generate a token in your discord server, with the `/token create` discord command. This
-makes it so that all data and screenshots get sent to that channel.
-<div float="left">
-<img src="https://user-images.githubusercontent.com/75189508/210023258-362d4ca1-9f21-4d33-b9a5-579b0796bc58.PNG" width="400" height="375">
-<img src="https://user-images.githubusercontent.com/75189508/210025481-cddd53e1-99ae-4f29-a723-ac355593c81d.PNG" width="400" height="375">
-</div>
+The first time you open it, you pick a username. It's bound to your hwid and can't be changed, which makes it easier to notice someone who changed their hwid to play with another account.
+
+After that, you enter a token and press Start. The tournament host creates the token with `/token create` in their discord server, and all of the reports and screenshots get sent to the channel they used it in.
+<p>
+  <img src=".github/register.webp" width="260" alt="Registering with a username">
+  <img src=".github/start.webp" width="260" alt="What gets sent, and where to enter the token">
+  <img src=".github/running.webp" width="260" alt="Running, with a log of every report">
+</p>
 
 # What it checks and sends
 Nothing is watched or sent before you press Start or after you press Stop, other than the login. The program doesn't start by itself, doesn't hide, and doesn't touch other programs. It doesn't need to be started as an administrator.
@@ -58,7 +59,7 @@ The limits were picked so that they miss some macros instead of accusing someone
 The program only sends hashes of your hardware ids, never the ids themselves. Your account is bound to the hash of your hwid. The server hashes the other hardware ids and your ip address with a secret key that only it has, and saves the result. The addresses are deleted after a day. The reports aren't saved on the server, they are only sent to the discord channel of the token.
 
 # Setup
-You need the current stable version of [Rust](https://rustup.rs) (1.95 or newer). The program only works on Windows. The server and discord bot also work on Linux, which needs the OpenSSL headers (`apt install pkg-config libssl-dev`).
+You need the current stable version of [Rust](https://rustup.rs) (1.95 or newer). The program only works on Windows. The server and discord bot also work on Linux, which needs the OpenSSL headers (`apt install pkg-config libssl-dev`). They should work on macOS too, but I haven't tried it.
 
 ## 1. Create the .env files
 Copy `.env.example` to `.env` in the main folder, `server` and `discord_bot`, then fill them in:
@@ -93,6 +94,13 @@ cargo run --release
 To make a program that you can give to other people, set `SUPER_SECRET_CODE` and `API_URL` as environment variables before you run `cargo build --release`. They will be built into `target/release/reborn_program.exe`.
 
 The secret code stops people from using the api with a browser or a script, but someone with enough time can still get it out of the program. Don't use it for anything else. It can't be used to create tokens, because only the discord bot can do that.
+
+## 5. Put it online
+1. Pick a new `SUPER_SECRET_CODE`, and build the server, the discord bot and the program from the same commit. Older ones don't work with each other.
+2. Update the server and the discord bot at the same time. Delete an old `database.sqlite` first, the server only opens databases that this version created.
+3. Set `TRUSTED_PROXIES` in `server/.env`, and `client_max_body_size 16m;` if you use nginx. [Start the server](#2-start-the-server) explains both.
+4. Back up `server/hash.key` together with `server/database.sqlite`.
+5. Give the new program to your players.
 
 ## Tests
 Each folder has its own tests. From the main folder (use Git Bash on Windows):

@@ -7,14 +7,14 @@ pub fn render(page: &Page) -> Element<'_, App> {
     let mut col = column![
         text("Reborn Anti-Cheat").size(32),
         // Username input. Their name will be sent to the server.
-        text_input("Enter username here", &page.name)
+        text_input("Enter username", &page.name)
             .on_input(App::NameInputChanged)
             .on_submit(App::RegisterPressed)
             .padding(10)
             .size(16),
         // Warning message. This is shown to notify the user that the username
         // they provide is bound to their hardware and cannot be changed.
-        text("The username you provide is bound to your hardware and cannot be changed.")
+        text("Your username is tied to this computer and can't be changed.")
             .align_x(Center)
             .size(14),
         text("Reborn sends hashes of your hardware ids to recognize this computer.")

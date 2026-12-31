@@ -1,75 +1,66 @@
-use crate::{lib::global, App, Page};
-use iced::widget::{button, column, row, text, Row, Column, Button};
+use crate::{App, Page};
+use iced::widget::{button, column, row, text, text_input, Button, Column, TextInput};
+use iced::{Center, Element, Fill};
 
 // Render the home page widget
-pub fn render(page: &Page) -> Column<'_, App, iced::Renderer> {
+pub fn render(page: &Page) -> Element<'_, App> {
+    let running: bool = page.thread.is_some();
+    let stopping: bool = page.thread.as_ref().is_some_and(|thread| thread.is_stopping());
+
     // Create the main column
-    let mut col: Column<'static, App, iced::Renderer> = column![
+    let col = column![
         header(page),
         // Token Input
-        token_input(page),
-        // Display the current token
-        token_label(page),
+        token_input(page, running),
         // Start and Stop buttons
-        row![start_button(), stop_button()]
-            .spacing(20)
-            .padding([5, 30, 20, 30])
+        row![
+            control_button("Start", (!running).then_some(App::StartPressed)),
+            control_button("Stop", (running && !stopping).then_some(App::StopPressed))
+        ]
+        .spacing(20),
+        // What the program is doing
+        text(match (running, stopping) {
+            (false, _) => "Not running",
+            (true, false) => "Running: sending your open programs and a screenshot every minute",
+            (true, true) => "Stopping...",
+        }).size(14).align_x(Center),
+        logs(page)
     ];
-
-    // Push 8 test widgets
-    // TODO: Replace this with the actual logs (page.logs)
-    for log in &page.logs {
-        col = col.push(row![text(format!("{}: {}", global::get_date_time(), log))].padding(5));
-    }
-
-    // Return the main column
-    return col.align_items(iced::Alignment::Center).into();
-}
-
-// Render the current token label widget
-pub fn token_label(page: &Page) -> Row<'static, App, iced::Renderer> {
-    return row![match page.current_token.len() > 0 {
-        true => text(format!("Token: {}", &page.current_token)),
-        false => text("").size(0),
-    }]
-    .padding([0, 30, 10, 30]);
-}
-
-// Render the token input widget
-pub fn token_input(page: &Page) -> Row<'static, App, iced::Renderer> {
-    return row![iced::widget::TextInput::new(
-        "Enter vac token here",
-        &page.token
-    )
-    .on_input(App::TokenInputChanged)
-    .padding(10)
-    .size(20),]
-    .padding([10, 30, 10, 30]);
+    return col.padding(30).spacing(20).align_x(Center).into();
 }
 
 // Render the header widget
-pub fn header(page: &Page) -> Column<'static, App, iced::Renderer> {
+fn header(page: &Page) -> Column<'_, App> {
+    let name: &str = page.user.as_ref().map_or("", |user| &user.name);
     return column![
-        text("Reborn Anti-Cheat").size(40),
-        text(format!("Welcome, {0}", page.user.name)).size(20),
+        text("Reborn Anti-Cheat").size(32),
+        text(format!("Welcome, {name}")).size(16),
     ]
-    .padding([30, 0, 10, 0])
     .spacing(10)
-    .align_items(iced::Alignment::Center);
+    .align_x(Center);
 }
 
-// Start the anti-cheat button
-pub fn start_button() -> Button<'static, App, iced::Renderer> {
-    return button(text("Start").horizontal_alignment(iced::alignment::Horizontal::Center))
-        .on_press(App::StartPressed)
+// Render the token input widget. The token can't
+// be changed while the anti-cheat is running
+fn token_input(page: &Page, running: bool) -> TextInput<'_, App> {
+    return text_input("Enter vac token here", &page.token)
+        .on_input_maybe((!running).then_some(App::TokenInputChanged))
         .padding(10)
-        .width(iced::Length::FillPortion(15));
+        .size(16);
 }
 
-// Stop the anti-cheat button
-pub fn stop_button() -> Button<'static, App, iced::Renderer> {
-    return button(text("Stop").horizontal_alignment(iced::alignment::Horizontal::Center))
-        .on_press(App::StopPressed)
+// The start and stop buttons. They're disabled if there's no message
+fn control_button(label: &str, message: Option<App>) -> Button<'_, App> {
+    return button(text(label).width(Fill).align_x(Center))
+        .on_press_maybe(message)
         .padding(10)
-        .width(iced::Length::FillPortion(15));
+        .width(Fill);
+}
+
+// Render the logs
+fn logs(page: &Page) -> Column<'_, App> {
+    return page.logs.iter()
+        .fold(Column::new(), |col, log| col.push(text(log).size(12)))
+        .spacing(5)
+        .width(Fill);
 }

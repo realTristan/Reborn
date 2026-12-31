@@ -1,26 +1,30 @@
-// Define global variables
-lazy_static::lazy_static! {
-    static ref SUPER_SECRET_CODE: String = String::from("SUPER_SECRET_CODE");
-}
-
 // The get_unix_time() function is used to quickly
-// and cleanly get the time in seconds since
-// the unix epoch.
+// and cleanly get the time since the unix epoch.
 pub fn get_unix_time() -> std::time::Duration {
     return std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap();
+        .unwrap_or_default();
 }
 
-// Get the current date and time as a formatted string
+// Get the current date and time as a formatted string. This is
+// also used for file names, which can't contain a colon on Windows
 pub fn get_date_time() -> String {
-    return chrono::offset::Utc::now()
-        .format("%Y-%m-%d:%H:%M:%S")
-        .to_string()
+    return jiff::Timestamp::now().strftime("%Y-%m-%d_%H-%M-%S").to_string();
 }
 
 // Get the date and time as an iso formatted timestamp
 pub fn get_iso_timestamp() -> String {
-    let t: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
-    return t.to_rfc3339();
+    return jiff::Timestamp::now().to_string();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats() {
+        assert_eq!(get_date_time().len(), "2023-01-28_15-46-13".len());
+        let time = get_iso_timestamp();
+        assert!(time.contains('T') && time.ends_with('Z'), "{time}");
+    }
 }

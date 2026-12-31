@@ -1,34 +1,53 @@
 use super::global;
+use std::{fs::File, io::Write, path::{Path, PathBuf}};
+use zip::{result::ZipError, write::SimpleFileOptions, ZipWriter};
 
-pub(crate) struct Zip {
-    data: zip::ZipWriter<std::fs::File>
+// A copy of the data that's sent to discord. It's
+// saved in the folder that the program was started from.
+pub struct Zip {
+    pub path: PathBuf,
+    data: ZipWriter<File>
 }
+
 impl Zip {
     // Initialize and create a new zip file
-    pub fn new() -> Self {
-        let _path: String = sha256::digest(
-            global::get_unix_time().as_nanos().to_string()
-        );
-        let _file = match std::fs::File::create(format!("{}.zip", &_path)) {
-            Ok(f) => f,
-            Err(e) => panic!("Error: {}", e)
-        };
-        return Self {
-            data: zip::ZipWriter::new(_file)
-        }
+    pub fn new(folder: &Path) -> Result<Self, std::io::Error> {
+        let path: PathBuf = folder.join(format!("reborn_{}.zip", global::get_date_time()));
+        let data = ZipWriter::new(File::create(&path)?);
+        return Ok(Self { path, data });
     }
 
     // Add a file to the zip file
-    pub fn add_file(&mut self, name: &str, buf: &Vec<u8>) -> Result<(), zip::result::ZipError>{
-        match self.data.start_file(name, zip::write::FileOptions::default()) {
-            Ok(_) => (),
-            Err(e) => return Err(e)
-        };
+    pub fn add_file(&mut self, name: &str, buf: &[u8]) -> Result<(), ZipError> {
+        self.data.start_file(name, SimpleFileOptions::default())?;
+        return Ok(self.data.write_all(buf)?);
+    }
 
-        // Write the file to the zip file
-        return match std::io::Write::write_all(&mut self.data, buf) {
-            Ok(_) => Ok(()),
-            Err(e) => Err(zip::result::ZipError::Io(e))
-        };
+    // Finish writing the zip file. It can't be opened without this
+    pub fn finish(self) -> Result<PathBuf, ZipError> {
+        self.data.finish()?;
+        return Ok(self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn creates_a_readable_zip() {
+        let folder = std::env::temp_dir();
+        let mut zip = Zip::new(&folder).unwrap();
+        zip.add_file("a.json", b"{}").unwrap();
+        let path = zip.finish().unwrap();
+        assert!(!path.file_name().unwrap().to_str().unwrap().contains(':'));
+
+        let mut archive = zip::ZipArchive::new(File::open(&path).unwrap()).unwrap();
+        let mut text = String::new();
+        archive.by_name("a.json").unwrap().read_to_string(&mut text).unwrap();
+        drop(archive);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(text, "{}");
     }
 }

@@ -1,18 +1,22 @@
 [package]
 name = "reborn_program"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.95"
 
 [dependencies]
-tokio = { version = "1.23.0", features = ["macros", "rt-multi-thread", "time"] }
-reqwest = { version = "0.11", features = ["blocking", "json"] }
-iced = "0.9.0"
-lazy_static = "1.4.0"
-sha256 = "1.0.3"
+base64 = "0.23"
+dotenvy = "0.15"
+# The pages are simple, so they're rendered without the GPU
+iced = { version = "0.14", default-features = false, features = ["crisp", "fira-sans", "tiny-skia", "tokio", "wayland", "web-colors", "x11"] }
+jiff = "1"
+reqwest = { version = "0.13", default-features = false, features = ["charset", "http2", "native-tls", "system-proxy", "blocking", "json"] }
 serde_json = "1.0"
-base64 = "0.21.0"
-image-base64 = "0.1.0"
-zip = "0.6.3"
-chrono = "0.4.23"
-screenshots = "0.5.3"
-sysinfo = "0.29.0"
+sha256 = { version = "1.6", default-features = false }
+sysinfo = "0.40"
+tokio = { version = "1", features = ["rt"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+xcap = "0.11"

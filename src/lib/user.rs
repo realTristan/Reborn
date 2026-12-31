@@ -1,93 +1,67 @@
-use super::{http, auth};
+use super::{auth, http};
+use reqwest::Method;
 
 #[derive(Debug, Clone)]
-pub(crate) struct User {
+pub struct User {
     pub name: String,
     pub bearer: String,
 }
 
-impl User {
-    pub fn new() -> Self {
-        Self {
-            name: String::new(),
-            bearer: match auth::get_bearer() {
-                Ok(b) => b,
-                Err(e) => panic!("Error: {}", e)
-            }
-        }
+// Verify whether the provided username is valid
+pub fn is_valid_name(name: &str) -> Result<(), String> {
+    // If name is too short
+    let length: usize = name.chars().count();
+    if length < 3 {
+        return Err(String::from("Username must be at least 3 characters long"));
     }
 
-    // Verify whether the provided username is valid
-    pub fn is_valid_name(&self) -> Result<(), String> {
-        // If name is too short
-        if self.name.len() < 3 {
-            return Err(
-                String::from("Username must be at least 3 characters long")
-            )
-        }
-
-        // If name is too long
-        if self.name.len() > 16 {
-            return Err(
-                String::from("Username cannot be longer than 16 characters")
-            )
-        }
-        
-        // If name contains any non-alphanumeric characters
-        for c in self.name.chars() {
-            if !c.is_alphanumeric() {
-                return Err(
-                    String::from("Username can only contain alphanumeric characters")
-                )
-            }
-        }
-        Ok(())
+    // If name is too long
+    if length > 16 {
+        return Err(String::from("Username cannot be longer than 16 characters"));
     }
 
-    // The login function is used to login to the API
-    // using the users hwid.
-    pub fn login(&self) -> u8 {
-        // Generate a new access token
-        let access_token: String = auth::generate_access_token(&self.bearer);
-
-        // Build the http request
-        let resp = http::CLIENT
-            .post("http://localhost:8080/account/login")
-            .header("authorization", self.bearer.clone())
-            .header("access_token", access_token)
-            .header("content-type", "application/json")
-            .json(&serde_json::json!({"identifier": self.bearer}))
-            .send().expect("failed to send login request");
-        
-        // Return the page number depending on resp success
-        return resp.status().is_success() as u8;
+    // If name contains any non-alphanumeric characters
+    if !name.chars().all(char::is_alphanumeric) {
+        return Err(String::from("Username can only contain alphanumeric characters"));
     }
+    return Ok(());
+}
 
-    // Register an account to the database
-    pub fn register(&self) -> Result<(), String> {
-        // Generate a new access token
-        let access_token: String = auth::generate_access_token(&self.bearer);
+// The login function is used to login to the API using the
+// users hwid. Returns None if the hwid isn't registered yet.
+pub fn login() -> Result<Option<User>, String> {
+    let bearer: String = auth::get_bearer()?;
+    let body = serde_json::json!({"identifier": bearer});
+    return match http::send(Method::POST, "/account/login", &bearer, &body) {
+        Ok(resp) => Ok(Some(User {
+            name: resp["username"].as_str().unwrap_or_default().to_string(),
+            bearer,
+        })),
+        Err(e) if e == "Invalid user" => Ok(None),
+        Err(e) => Err(e),
+    };
+}
 
-        // Build the http request
-        let resp = http::CLIENT
-            .put("http://localhost:8080/account/register/")
-            .header("authorization", self.bearer.clone())
-            .header("access_token", access_token)
-            .json(&serde_json::json!({"username": self.name, "identifier": self.bearer}))
-            .send().expect("failed to send register request");
-        
-        // If the response was a success, return Ok
-        if resp.status().is_success() {
-            return Ok(())
+// Register an account to the database
+pub fn register(name: String) -> Result<User, String> {
+    is_valid_name(&name)?;
+    let bearer: String = auth::get_bearer()?;
+    let body = serde_json::json!({"username": name, "identifier": bearer});
+    http::send(Method::PUT, "/account/register", &bearer, &body)?;
+    return Ok(User { name, bearer });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_name;
+
+    #[test]
+    fn names() {
+        for name in ["abc", "1234567890123456", "éèê"] {
+            assert!(is_valid_name(name).is_ok(), "{name}");
         }
-
-        // Else, if the response was an error, return an Err
-        return match resp.json::<std::collections::HashMap<String, String>>() {
-            Ok(j) => match j.get("response") {
-                Some(e) => Err(e.to_string()),
-                None => Err(String::from("Failed to parse error response"))
-            },
-            Err(e) => Err(e.to_string())
-        };
+        for name in ["", "ab", "éè", "12345678901234567", "a b c"] {
+            assert!(is_valid_name(name).is_err(), "{name}");
+        }
     }
 }

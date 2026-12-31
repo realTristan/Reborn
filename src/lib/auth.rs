@@ -1,3 +1,4 @@
+use super::detection::placeholders;
 use super::platform;
 
 // The format of an uuid is 8-4-4-4-12
@@ -14,16 +15,17 @@ pub fn get_bearer() -> Result<String, String> {
     let system_id: String = platform::read_system_id()
         .ok_or("Failed to read your hardware id. Reborn only works on Windows")?;
     let uuid: String = parse_uuid(&system_id).ok_or(
-        "Your motherboard doesn't have a hardware id, so Reborn can't be used on this computer",
+        "Your motherboard doesn't have its own hardware id, so Reborn can't be used on this computer",
     )?;
     return Ok(sha256::digest(uuid));
 }
 
-// Get the uuid in uppercase, or None if it can't be used for an account
+// Get the uuid in uppercase, or None if it can't be used for an account. Some motherboards
+// don't have their own uuid, and everyone with one of them would share the same account
 fn parse_uuid(system_id: &str) -> Option<String> {
     let uuid: String = system_id.trim().to_uppercase();
 
-    if !is_uuid(&uuid) || is_placeholder(&uuid) {
+    if !is_uuid(&uuid) || placeholders::is_placeholder(&uuid) {
         return None;
     }
     return Some(uuid);
@@ -46,16 +48,6 @@ fn is_uuid(word: &str) -> bool {
         }
     }
     return true;
-}
-
-// Some motherboards don't have an uuid and return only zeros or only Fs. That
-// can't be used, or else everyone with one of them would share the same account.
-fn is_placeholder(uuid: &str) -> bool {
-    let digits: String = uuid.replace('-', "");
-    let only_zeros: bool = digits.chars().all(|c| c == '0');
-    let only_fs: bool = digits.chars().all(|c| c == 'F');
-
-    return only_zeros || only_fs;
 }
 
 // Whether the text could be a vac token
@@ -92,6 +84,7 @@ mod tests {
             "UUID",
             "00000000-0000-0000-0000-000000000000",
             "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+            "03000200-0400-0500-0006-000700080009",
             "4C4C4544-0051-3010-8052_B4C04F4D4D32",
         ];
 

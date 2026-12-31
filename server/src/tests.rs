@@ -616,6 +616,27 @@ async fn changing_addresses() {
     assert!(api.send_message("tristan", &token).await.is_empty());
 }
 
+// A computer can use both kinds of addresses, so a change of one can't hide the other
+#[actix_web::test]
+async fn changing_both_kinds_of_addresses() {
+    let mut api = TestApi::new().await;
+    let token: String = api.create_token("host", 5).await;
+    api.register("tristan", json!({})).await;
+    api.start("tristan", &token, json!({})).await;
+
+    let addresses: [(&str, &[&str]); 4] = [
+        ("2001:db8:1::1", &[]),
+        ("2.2.2.2", &["address_changed"]),
+        ("2001:db8:2::1", &["address_changed"]),
+        ("2001:db8:3::1", &["address_changed"]),
+    ];
+    for (address, expected) in addresses {
+        api.address = address.to_string();
+        let findings = api.send_message("tristan", &token).await;
+        assert_eq!(findings, expected, "{address}");
+    }
+}
+
 #[actix_web::test]
 async fn shared_addresses() {
     let mut api = TestApi::new().await;
@@ -636,4 +657,22 @@ async fn shared_addresses() {
     let (status, _) = api.send(Method::POST, &path, "first", body).await;
     assert_eq!(status, StatusCode::OK);
     assert!(api.start("second", &token, json!({})).await.is_empty());
+}
+
+// The players at the new address aren't the ones that the host already knows about
+#[actix_web::test]
+async fn changing_to_another_shared_address() {
+    let mut api = TestApi::new().await;
+    let token: String = api.create_token("host", 5).await;
+
+    for (name, address) in [("first", HOME), ("second", "2.2.2.2"), ("third", HOME)] {
+        api.address = address.to_string();
+        api.register(name, json!({})).await;
+        api.start(name, &token, json!({})).await;
+    }
+
+    api.address = "2.2.2.2".to_string();
+    let findings = api.send_message("third", &token).await;
+    assert_eq!(findings, ["address_changed", "address_shared"]);
+    assert!(api.send_message("third", &token).await.is_empty());
 }

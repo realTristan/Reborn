@@ -130,9 +130,6 @@ impl Hardware {
     // system id isn't included, because the account is already bound to it
     pub fn hash_parts(&self) -> Value {
         let mut parts: Map<String, Value> = Map::new();
-        if self.has_shared_system_id() {
-            return Value::Object(parts);
-        }
 
         for reading in &self.readings {
             let Some(value) = reading.identifier() else {
@@ -150,15 +147,6 @@ impl Hardware {
             parts.insert(NETWORK_KEY.to_string(), hash_part(NETWORK_KEY, &mac));
         }
         return Value::Object(parts);
-    }
-
-    // Different computers with the same system id also share an account,
-    // so their parts can't be compared without accusing the other player
-    fn has_shared_system_id(&self) -> bool {
-        return self
-            .readings
-            .iter()
-            .any(|reading| reading.part == Part::System && reading.identifier().is_none());
     }
 }
 
@@ -246,13 +234,5 @@ mod tests {
         assert_eq!(keys, ["bios", "board", "disk"]);
         assert_eq!(parts["disk"], sha256::digest("reborn:disk:S4EWNX0M"));
         assert!(!parts.to_string().contains("S4EWNX0M"));
-    }
-
-    #[test]
-    fn shared_system_ids_are_not_compared() {
-        let mut hardware = create_hardware();
-        let shared = "03000200-0400-0500-0006-000700080009";
-        hardware.readings[0] = create_reading(Part::System, shared, shared);
-        assert_eq!(hardware.hash_parts(), json!({}));
     }
 }

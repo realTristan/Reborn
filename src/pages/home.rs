@@ -1,5 +1,7 @@
 use crate::app::{App, Page};
-use iced::widget::{Button, Column, Row, TextInput, button, column, row, text, text_input};
+use iced::widget::{
+    Button, Column, Row, Scrollable, TextInput, button, column, row, scrollable, text, text_input,
+};
 use iced::{Center, Element, Fill};
 
 // What the user agrees to when they press start. If one
@@ -118,12 +120,12 @@ fn explanation() -> Column<'static, App> {
     return col;
 }
 
-// Render the logs
-fn logs(page: &Page) -> Column<'_, App> {
+// Render the logs. If they don't fit, the newest one is still shown
+fn logs(page: &Page) -> Scrollable<'_, App> {
     let mut col = Column::new().spacing(5).width(Fill);
 
     for log in &page.logs {
         col = col.push(text(log).size(12));
     }
-    return col;
+    return scrollable(col).anchor_bottom().spacing(5);
 }

@@ -7,7 +7,7 @@ CREATE TABLE tokens (
     id                  INTEGER PRIMARY KEY NOT NULL,       -- id auto increment
     token               TEXT NOT NULL,                      -- sha256 encoded token
     channel             INTEGER NOT NULL,                   -- channel id
-    created_by          TEXT NOT NULL,                      -- sha256(creator_user_id + extra_string)
+    created_by          TEXT NOT NULL,                      -- sha256(discord user id)
     created_at          INTEGER NOT NULL                    -- when the token was created. Tokens older than 24 hours are deleted
 );
 
@@ -35,9 +35,7 @@ CREATE TABLE hardware_changes (
 CREATE TABLE sessions (
     user_id             INTEGER PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     last_seen           INTEGER NOT NULL,
-    is_active           INTEGER NOT NULL,
-    reported_addresses  INTEGER NOT NULL DEFAULT 1,         -- so that the host is only told about new ones
-    reported_accounts   INTEGER NOT NULL DEFAULT 0
+    is_active           INTEGER NOT NULL
 );
 
 -- The hashes of the ip addresses that a session was used from. These are deleted after a day
@@ -46,6 +44,8 @@ CREATE TABLE session_addresses (
     family              TEXT NOT NULL,                      -- v4 or v6
     hash                TEXT NOT NULL,
     last_seen           INTEGER NOT NULL,
+    is_reported         INTEGER NOT NULL DEFAULT 0,         -- so that the host is only told about new ones
+    reported_accounts   INTEGER NOT NULL DEFAULT 0,         -- the same for the other accounts that use it
     PRIMARY KEY (user_id, family, hash)
 );
 CREATE INDEX session_addresses_by_hash ON session_addresses (hash);

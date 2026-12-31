@@ -11,12 +11,13 @@ const ADDRESS_LIFETIME: i64 = utils::MILLIS_PER_DAY;
 // What's known about the addresses of a session
 #[derive(Debug, PartialEq)]
 pub struct AddressCounts {
-    // How many addresses were used in the session, and how
-    // many of them the host was already told about
+    // How many addresses of the same family were used in the session, and
+    // whether the host was already told about the current one
     pub addresses: i64,
-    pub reported_addresses: i64,
+    pub is_address_reported: bool,
 
-    // The same for the other accounts that use the current address
+    // How many other accounts use the current address, and how
+    // many of them the host was already told about
     pub accounts: i64,
     pub reported_accounts: i64,
 }
@@ -26,7 +27,7 @@ impl Default for AddressCounts {
     fn default() -> Self {
         return Self {
             addresses: 1,
-            reported_addresses: 1,
+            is_address_reported: true,
             accounts: 0,
             reported_accounts: 0,
         };
@@ -68,31 +69,31 @@ impl Database {
     ) -> Result<AddressCounts, Error> {
         let time: i64 = utils::get_time_millis();
 
-        let reported: Option<(i64, i64)> = sqlx::query_as(
-            "UPDATE sessions SET last_seen = ? WHERE user_id = ?
-             RETURNING reported_addresses, reported_accounts",
-        )
-        .bind(time)
-        .bind(user_id)
-        .fetch_optional(&self.conn)
-        .await?;
-
-        let (Some((reported_addresses, reported_accounts)), Some(address)) = (reported, address)
-        else {
-            return Ok(AddressCounts::default());
-        };
-
-        sqlx::query("INSERT OR REPLACE INTO session_addresses (user_id, family, hash, last_seen) VALUES (?, ?, ?, ?)")
-            .bind(user_id)
-            .bind(address.family)
-            .bind(&address.hash)
+        let session = sqlx::query("UPDATE sessions SET last_seen = ? WHERE user_id = ?")
             .bind(time)
+            .bind(user_id)
             .execute(&self.conn)
             .await?;
 
+        let (1, Some(address)) = (session.rows_affected(), address) else {
+            return Ok(AddressCounts::default());
+        };
+
+        let (is_address_reported, reported_accounts): (bool, i64) = sqlx::query_as(
+            "INSERT INTO session_addresses (user_id, family, hash, last_seen) VALUES (?, ?, ?, ?)
+             ON CONFLICT DO UPDATE SET last_seen = excluded.last_seen
+             RETURNING is_reported, reported_accounts",
+        )
+        .bind(user_id)
+        .bind(address.family)
+        .bind(&address.hash)
+        .bind(time)
+        .fetch_one(&self.conn)
+        .await?;
+
         return Ok(AddressCounts {
             addresses: self.count_addresses(user_id, address.family).await?,
-            reported_addresses,
+            is_address_reported,
             accounts: self.count_accounts(user_id, &address.hash).await?,
             reported_accounts,
         });
@@ -129,15 +130,29 @@ impl Database {
     pub async fn mark_as_reported(
         &self,
         user_id: i64,
+        address: Option<&AddressHash>,
         counts: &AddressCounts,
     ) -> Result<(), Error> {
+        let Some(address) = address else {
+            return Ok(());
+        };
+
+        // The finding has the number of addresses, so this includes the older ones
         sqlx::query(
-            "UPDATE sessions SET reported_addresses = MAX(reported_addresses, ?),
-             reported_accounts = MAX(reported_accounts, ?) WHERE user_id = ?",
+            "UPDATE session_addresses SET is_reported = 1 WHERE user_id = ? AND family = ?",
         )
-        .bind(counts.addresses)
+        .bind(user_id)
+        .bind(address.family)
+        .execute(&self.conn)
+        .await?;
+
+        sqlx::query(
+            "UPDATE session_addresses SET reported_accounts = MAX(reported_accounts, ?)
+             WHERE user_id = ? AND hash = ?",
+        )
         .bind(counts.accounts)
         .bind(user_id)
+        .bind(&address.hash)
         .execute(&self.conn)
         .await?;
         return Ok(());

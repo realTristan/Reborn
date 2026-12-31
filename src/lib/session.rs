@@ -220,7 +220,9 @@ impl Session {
         }
 
         let count: usize = self.outbox.len();
-        self.log(format!("{count} reports could not be sent to the host"));
+        self.log(format!(
+            "Reports that could not be sent to the host: {count}"
+        ));
     }
 
     fn handle_sent(&mut self, kind: ReportKind, response: &Value) {

@@ -141,7 +141,7 @@ pub fn check_shared_address(accounts: i64) -> Option<Finding> {
         "address_shared",
         Severity::Info,
         format!(
-            "{accounts} other accounts are using the same ip address right now. This is normal for people in the same home, school or LAN"
+            "Other accounts that are using the same ip address right now: {accounts}. This is normal for people in the same home, school or LAN"
         ),
     ));
 }

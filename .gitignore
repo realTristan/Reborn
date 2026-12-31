@@ -1,1 +1,5 @@
 /target
+.env
+
+# Saved by the program
+reborn_*.zip

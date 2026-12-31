@@ -1,18 +1,43 @@
 [package]
 name = "reborn_program"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.95"
 
 [dependencies]
-tokio = { version = "1.23.0", features = ["macros", "rt-multi-thread", "time"] }
-reqwest = { version = "0.11", features = ["blocking", "json"] }
-iced = "0.9.0"
-lazy_static = "1.4.0"
-sha256 = "1.0.3"
+base64 = "0.23"
+dotenvy = "0.15"
+# The pages are simple, so they're rendered without the GPU
+iced = { version = "0.14", default-features = false, features = ["crisp", "fira-sans", "tiny-skia", "tokio", "wayland", "web-colors", "x11"] }
+jiff = "1.1"
+reqwest = { version = "0.13", default-features = false, features = ["charset", "http2", "native-tls", "system-proxy", "blocking", "json"] }
 serde_json = "1.0"
-base64 = "0.21.0"
-image-base64 = "0.1.0"
-zip = "0.6.3"
-chrono = "0.4.23"
-screenshots = "0.5.3"
-sysinfo = "0.29.0"
+sha256 = { version = "1.6", default-features = false }
+sysinfo = "0.40"
+tokio = { version = "1", features = ["rt"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+windows-registry = "0.101"
+windows-sys = { version = "0.61", features = [
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+wmi = { version = "0.18", default-features = false }
+xcap = "0.11"
+
+[lints.clippy]
+# Functions always end with "return"
+needless_return = "allow"
+# Use if and else for booleans, and keep the functions small
+match_bool = "warn"
+too_many_lines = "warn"
+cognitive_complexity = "warn"

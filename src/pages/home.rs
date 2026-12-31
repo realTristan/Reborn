@@ -1,75 +1,130 @@
-use crate::{lib::global, App, Page};
-use iced::widget::{button, column, row, text, Row, Column, Button};
+use crate::app::{App, Page};
+use iced::widget::{Button, Column, Row, TextInput, button, column, row, text, text_input};
+use iced::{Center, Element, Fill};
+
+// What the user agrees to when they press start. If one
+// of the checks changes, this has to be changed too
+const EXPLANATION: [&str; 6] = [
+    "After you press Start, the tournament host gets these every minute:",
+    "- Your open programs, hardware information and a screenshot",
+    "- How many times you clicked and pressed keys, how fast, and whether it looks like a macro. Which keys you press and where your mouse is are never saved or sent",
+    "- Whether your hardware ids or network address look changed, or if a VPN is on",
+    "Nothing is watched before you press Start or after you press Stop. Only hashes of your hardware ids are sent when you log in, to recognize this computer.",
+    "A copy of everything is saved in the folder of the program. Reborn never bans anyone, the host decides.",
+];
 
 // Render the home page widget
-pub fn render(page: &Page) -> Column<'_, App, iced::Renderer> {
-    // Create the main column
-    let mut col: Column<'static, App, iced::Renderer> = column![
+pub fn render(page: &Page) -> Element<'_, App> {
+    let running: bool = page.thread.is_some();
+    let stopping: bool = match &page.thread {
+        Some(thread) => thread.is_stopping(),
+        None => false,
+    };
+
+    let col = column![
         header(page),
-        // Token Input
-        token_input(page),
-        // Display the current token
-        token_label(page),
-        // Start and Stop buttons
-        row![start_button(), stop_button()]
-            .spacing(20)
-            .padding([5, 30, 20, 30])
+        token_input(page, running),
+        control_buttons(running, stopping),
+        text(status(page, running, stopping))
+            .size(14)
+            .align_x(Center),
+        logs(page)
     ];
 
-    // Push 8 test widgets
-    // TODO: Replace this with the actual logs (page.logs)
-    for log in &page.logs {
-        col = col.push(row![text(format!("{}: {}", global::get_date_time(), log))].padding(5));
-    }
-
-    // Return the main column
-    return col.align_items(iced::Alignment::Center).into();
-}
-
-// Render the current token label widget
-pub fn token_label(page: &Page) -> Row<'static, App, iced::Renderer> {
-    return row![match page.current_token.len() > 0 {
-        true => text(format!("Token: {}", &page.current_token)),
-        false => text("").size(0),
-    }]
-    .padding([0, 30, 10, 30]);
-}
-
-// Render the token input widget
-pub fn token_input(page: &Page) -> Row<'static, App, iced::Renderer> {
-    return row![iced::widget::TextInput::new(
-        "Enter vac token here",
-        &page.token
-    )
-    .on_input(App::TokenInputChanged)
-    .padding(10)
-    .size(20),]
-    .padding([10, 30, 10, 30]);
+    // Show what will be sent until the user has started it
+    let col = if page.logs.is_empty() && !running {
+        col.push(explanation())
+    } else {
+        col
+    };
+    return col.padding(30).spacing(20).align_x(Center).into();
 }
 
 // Render the header widget
-pub fn header(page: &Page) -> Column<'static, App, iced::Renderer> {
+fn header(page: &Page) -> Column<'_, App> {
+    let name: &str = match &page.user {
+        Some(user) => &user.name,
+        None => "",
+    };
+
     return column![
-        text("Reborn Anti-Cheat").size(40),
-        text(format!("Welcome, {0}", page.user.name)).size(20),
+        text("Reborn Anti-Cheat").size(32),
+        text(format!("Welcome, {name}")).size(16),
     ]
-    .padding([30, 0, 10, 0])
     .spacing(10)
-    .align_items(iced::Alignment::Center);
+    .align_x(Center);
 }
 
-// Start the anti-cheat button
-pub fn start_button() -> Button<'static, App, iced::Renderer> {
-    return button(text("Start").horizontal_alignment(iced::alignment::Horizontal::Center))
-        .on_press(App::StartPressed)
+// Render the token input widget. The token can't
+// be changed while the anti-cheat is running
+fn token_input(page: &Page, running: bool) -> TextInput<'_, App> {
+    let input = text_input("Enter vac token here", &page.token)
         .padding(10)
-        .width(iced::Length::FillPortion(15));
+        .size(16);
+
+    if running {
+        return input;
+    }
+    return input
+        .on_input(App::TokenInputChanged)
+        .on_submit(App::StartPressed);
 }
 
-// Stop the anti-cheat button
-pub fn stop_button() -> Button<'static, App, iced::Renderer> {
-    return button(text("Stop").horizontal_alignment(iced::alignment::Horizontal::Center))
-        .on_press(App::StopPressed)
+// Render the start and stop buttons
+fn control_buttons(running: bool, stopping: bool) -> Row<'static, App> {
+    let can_start: bool = !running;
+    let can_stop: bool = running && !stopping;
+
+    return row![
+        control_button("Start", App::StartPressed, can_start),
+        control_button("Stop", App::StopPressed, can_stop)
+    ]
+    .spacing(20);
+}
+
+fn control_button(label: &str, message: App, enabled: bool) -> Button<'_, App> {
+    let button = button(text(label).width(Fill).align_x(Center))
         .padding(10)
-        .width(iced::Length::FillPortion(15));
+        .width(Fill);
+
+    // A button without a message is disabled
+    if !enabled {
+        return button;
+    }
+    return button.on_press(message);
+}
+
+// What the program is doing
+fn status(page: &Page, running: bool, stopping: bool) -> &'static str {
+    if stopping {
+        return "Stopping...";
+    }
+
+    if running && !page.is_connected {
+        return "Reconnecting: the reports are kept until the server is back";
+    }
+
+    if running {
+        return "Running: sending a report and a screenshot every minute";
+    }
+    return "Not running";
+}
+
+fn explanation() -> Column<'static, App> {
+    let mut col = Column::new().spacing(8).width(Fill);
+
+    for line in EXPLANATION {
+        col = col.push(text(line).size(13));
+    }
+    return col;
+}
+
+// Render the logs
+fn logs(page: &Page) -> Column<'_, App> {
+    let mut col = Column::new().spacing(5).width(Fill);
+
+    for log in &page.logs {
+        col = col.push(text(log).size(12));
+    }
+    return col;
 }

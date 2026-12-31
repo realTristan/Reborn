@@ -1,179 +1,83 @@
-use actix_web::{ HttpRequest, web, HttpResponse};
-use crate::lib::{
-    handlers::Database, http, auth
-};
+use crate::lib::{access::Bearer, http, services::Services};
+use actix_web::{HttpResponse, web};
+use serde_json::{Value, json};
 
-// The get_token() endpoint is used to get infrotmation about
-// the provided token. This includes the token channel_id, the
-// token creation_time and expiration_date, etc.
-#[actix_web::get("/token/{token}")]
-async fn get_token_endpoint(
-    req: HttpRequest, db: web::Data<Database>
-) -> HttpResponse {
+fn get_channel(body: &Value) -> Result<i64, http::Error> {
+    let channel: i64 = body["channel"].as_i64().unwrap_or(0);
 
-    // Get the provided authorization headers
-    // Authorization: sha256("user_id")
-    let auth: String = http::header(&req, "authorization");
-    let access_token: String = http::header(&req, "access_token");
-
-    // Verify the provided authorization headers
-    if !auth::verify(&auth, &access_token) {
-        return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid request"
-            })
-        )
+    if channel <= 0 {
+        return Err(http::error("Invalid channel id"));
     }
-
-    // Get the token from the url parameters
-    let token: &str = match req.match_info().get("token") {
-        Some(t) => t,
-        None => return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid request"
-            })
-        )
-    };
-
-    // Get the token information from the database
-    return match db.get_token_info(token).await {
-        Some(data) => http::response(
-            http::Status::OK,
-            serde_json::json!({
-                "status": "200",
-                "token": token,
-                "channel": data.channel,
-                "created_by": data.created_by,
-                "created_at": data.created_at,
-                "expires_in": data.expires_in.to_string()
-            })
-        ),
-        None => http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Token invalid or expired"
-            })
-        )
-    };
+    return Ok(channel);
 }
 
+// The get_token() endpoint is used to get information about
+// the provided token. This includes the token channel_id, the
+// token creation_time and expiration_date, etc.
+#[actix_web::get("/{token}")]
+pub async fn get_token_endpoint(
+    services: web::Data<Services>,
+    token: web::Path<String>,
+) -> Result<HttpResponse, http::Error> {
+    // Get the token information from the database
+    let info = services
+        .db
+        .get_token_info(&token)
+        .await
+        .map_err(|e| http::server_error("Failed to get token", e))?
+        .ok_or_else(|| http::error("Token invalid or expired"))?;
+
+    return Ok(http::ok(json!({
+        "token": token.as_str(),
+        "channel": info.channel,
+        "created_by": info.created_by,
+        "created_at": info.created_at,
+        "expires_in": info.expires_in
+    })));
+}
 
 // The create_token endpoint is used to generate
 // a new vac token and insert it into the database along
-// with it's corresponding channel id and time of its creation.
-#[actix_web::put("/token")]
-async fn generate_token_endpoint(
-    req: HttpRequest, db: web::Data<Database>, body: web::Bytes
-) -> HttpResponse {
-
-    // Get the request body
-    let body: serde_json::Value = match http::body(&body) {
-        Ok(body) => body,
-        Err(_) => return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid request body"
-            })
-        )
-    };
-
-    // Get the provided authorization headers
-    // Authorization: sha256("user_id")
-    let auth: String = http::header(&req, "authorization");
-    let access_token: String = http::header(&req, "access_token");
-
-    // Verify the provided authorization headers
-    if !auth::verify(&auth, &access_token) {
-        return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid request"
-            })
-        )
-    }
+// with its corresponding channel id and time of its creation.
+#[actix_web::put("")]
+pub async fn generate_token_endpoint(
+    services: web::Data<Services>,
+    bearer: Bearer,
+    body: web::Bytes,
+) -> Result<HttpResponse, http::Error> {
     // Get the channel from the request body
-    let channel: i64 = match body.get("channel") {
-        None => return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid channel id"
-            })
-        ),
-        Some(chan) =>  match chan.as_i64() {
-            Some(chan) => chan,
-            None => return http::response(
-                http::Status::BAD_REQUEST,
-                serde_json::json!({
-                    "response": "Invalid channel id"
-                })
-            )
-        }
-    };
+    let body: Value = http::body(&body)?;
+    let channel: i64 = get_channel(&body)?;
 
     // Generate a new token
-    return match db.generate_token(channel, &auth).await {
-        Some(t) => http::response(
-            http::Status::OK,
-            serde_json::json!({
-                "token": t
-            })
-        ),
-        None => return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Failed to create token"
-            })
-        )
-    };
-}
+    let token: String = services
+        .db
+        .generate_token(channel, &bearer.0)
+        .await
+        .map_err(|e| http::server_error("Failed to create token", e))?;
 
+    return Ok(http::ok(json!({"token": token})));
+}
 
 // The delete_token endpoint is used to delete
 // the provided token from the database.
-#[actix_web::delete("/token/{token}")]
-async fn delete_token_endpoint(req: HttpRequest, db: web::Data<Database>) -> HttpResponse 
-{
-    // Get the provided authorization headers
-    // Authorization: sha256("user_id")
-    let auth: String = http::header(&req, "authorization");
-    let access_token: String = http::header(&req, "access_token");
-
-    // Verify the provided authorization headers
-    if !auth::verify(&auth, &access_token) {
-        return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid request"
-            })
-        )
-    }
-
-    // Get the token from the url parameters
-    let token: &str = match req.match_info().get("token") {
-        Some(t) => t,
-        None => return http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Invalid request"
-            })
-        )
-    };
-
+#[actix_web::delete("/{token}")]
+pub async fn delete_token_endpoint(
+    services: web::Data<Services>,
+    bearer: Bearer,
+    token: web::Path<String>,
+) -> Result<HttpResponse, http::Error> {
     // Delete the token from the database
-    return match db.delete_token(token, &auth).await {
-        true => http::response(
-            http::Status::OK,
-            serde_json::json!({
-                "response": "Token delete"
-            })
-        ),
-        false => http::response(
-            http::Status::BAD_REQUEST,
-            serde_json::json!({
-                "response": "Failed to delete token"
-            })
-        )
+    let deleted: bool = services
+        .db
+        .delete_token(&token, &bearer.0)
+        .await
+        .map_err(|e| http::server_error("Failed to delete token", e))?;
+
+    if !deleted {
+        return Err(http::error(
+            "Token doesn't exist or was created by someone else",
+        ));
     }
+    return Ok(http::ok(json!({"response": "Token deleted"})));
 }

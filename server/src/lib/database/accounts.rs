@@ -6,43 +6,48 @@ impl Database {
     // The account_hwid_exists() function is used to check whether
     // the provided hwid already has an account. If it does, then
     // it will return the username of the user with the provided hwid.
-    pub async fn account_hwid_exists(&self, hwid: &str) -> Option<String> {
-        let query = sqlx::query!(
-            "SELECT username FROM users WHERE hwid = ?", hwid
-        ).fetch_one(&self.conn).await;
-
-        // Return whether the user already exists
-        return match query {
-            Ok(q) => Some(q.username),
-            Err(_) => None
-        };
+    pub async fn account_hwid_exists(&self, hwid: &str) -> Result<Option<String>, sqlx::Error> {
+        return sqlx::query_scalar("SELECT username FROM users WHERE hwid = ?")
+            .bind(hwid)
+            .fetch_optional(&self.conn).await;
     }
 
-    // The account_already_exists() function is used to check whether
-    // the provided username is already being used for an account. If it
-    // is, then the user will not be able to register with the provided username.
-    pub async fn account_already_exists(&self, username: &str, hwid: &str) -> bool {
-        // Query the database for the user
-        let query = sqlx::query!(
-            "SELECT username, hwid FROM users WHERE username = ? AND hwid = ?", username, hwid
-        ).fetch_one(&self.conn).await;
+    // The register_user_to_database() function is used to register an
+    // user to the sqlite database. The username is bound to the hwid, so this
+    // returns false if either of them is already being used for an account.
+    pub async fn register_user_to_database(&self, username: &str, hwid: &str) -> Result<bool, sqlx::Error> {
+        // This is a single query so that two requests at the
+        // same time can't both register the same username
+        let query = sqlx::query(
+            "INSERT INTO users (username, hwid) SELECT ?1, ?2
+             WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = ?1 OR hwid = ?2)"
+        ).bind(username).bind(hwid).execute(&self.conn).await?;
+        return Ok(query.rows_affected() == 1);
+    }
+}
 
-        // Return whether the user already exists
-        return !query.is_err();
+#[cfg(test)]
+mod tests {
+    use super::Database;
+
+    #[actix_web::test]
+    async fn usernames_and_hwids_are_unique() {
+        let db = Database::in_memory().await;
+        assert!(db.register_user_to_database("tristan", "hwid1").await.unwrap());
+        assert!(!db.register_user_to_database("tristan", "hwid2").await.unwrap());
+        assert!(!db.register_user_to_database("other", "hwid1").await.unwrap());
+        assert_eq!(db.account_hwid_exists("hwid1").await.unwrap().as_deref(), Some("tristan"));
+        assert_eq!(db.account_hwid_exists("hwid2").await.unwrap(), None);
     }
 
-    // The register_user_to_database() function is used to
-    // register an user to the sqlite database.
-    pub async fn register_user_to_database(&self, username: &str, hwid: &str) -> bool {
-        // Insert the user into the database
-        let query = sqlx::query!(
-            "INSERT INTO users (username, hwid) VALUES (?, ?)",
-            username, hwid
-        ).execute(&self.conn).await;
-
-        println!("{:?}", query.err());
-
-        // Return query result
-        return false;
+    #[actix_web::test]
+    async fn creates_the_database_file() {
+        let path = std::env::temp_dir().join(format!("reborn-{}.sqlite", std::process::id()));
+        for _ in 0..2 {
+            let db = Database::init(path.to_str().unwrap()).await.unwrap();
+            db.account_hwid_exists("hwid").await.unwrap();
+            db.conn.close().await;
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }

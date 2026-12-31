@@ -1,4 +1,11 @@
-use crate::lib::{auth::Auth, handlers::Database, http, utils};
+use crate::lib::{
+    access::Bearer,
+    database::accounts::User,
+    hardware::{self, Parts},
+    http, reports,
+    services::Services,
+    utils,
+};
 use actix_web::{HttpRequest, HttpResponse, web};
 use serde_json::{Value, json};
 
@@ -26,33 +33,67 @@ fn get_username(body: &Value) -> Result<String, http::Error> {
     return Ok(username.to_string());
 }
 
+// Accounts from before the hardware was compared don't have
+// any parts yet, so those are saved the first time
+async fn save_hardware(services: &Services, user: &User, body: &Value) -> Result<(), http::Error> {
+    let parts: Parts = hardware::parse_parts(body, &services.hasher);
+
+    return reports::update_hardware(services, user, &parts)
+        .await
+        .map_err(|e| http::server_error("Failed to save the hardware", e));
+}
+
+async fn get_user(services: &Services, hwid: &str) -> Result<User, http::Error> {
+    return services
+        .db
+        .get_user(hwid)
+        .await
+        .map_err(|e| http::server_error("Failed to login", e))?
+        .ok_or_else(|| http::error("Invalid user"));
+}
+
+// Someone could register a lot of names so that nobody else can use them
+fn check_registration_limit(services: &Services, req: &HttpRequest) -> Result<(), http::Error> {
+    let time: u64 = utils::get_time().as_secs();
+
+    let Some(address) = services.get_address(req) else {
+        return Ok(());
+    };
+
+    if !services.registration_limiter.allow(&address.hash, time) {
+        return Err(http::too_many_requests());
+    }
+    return Ok(());
+}
+
 // The register account endpoint is used to register
 // an user and add them to the sqlite database.
 #[actix_web::put("/account/register")]
 pub async fn register_user_endpoint(
     req: HttpRequest,
-    db: web::Data<Database>,
-    auth: web::Data<Auth>,
+    services: web::Data<Services>,
+    bearer: Bearer,
     body: web::Bytes,
 ) -> Result<HttpResponse, http::Error> {
-    // Verify the provided authorization headers
-    // Authorization: sha256("hwid")
-    let bearer: String = http::authorize(&req, &auth)?;
-
     // Get the identifier and username from the request body
     let body: Value = http::body(&body)?;
-    let identifier: String = get_identifier(&body, &bearer)?;
+    let identifier: String = get_identifier(&body, &bearer.0)?;
     let username: String = get_username(&body)?;
+    check_registration_limit(&services, &req)?;
 
     // Register the account to the database
-    let registered: bool = db
+    let registered: bool = services
+        .db
         .register_user_to_database(&username, &identifier)
         .await
-        .map_err(|e| http::log_error("Failed to register user", e))?;
+        .map_err(|e| http::server_error("Failed to register user", e))?;
 
     if !registered {
         return Err(http::error("Username or hardware already registered"));
     }
+
+    let user: User = get_user(&services, &identifier).await?;
+    save_hardware(&services, &user, &body).await?;
     return Ok(http::ok(json!({"response": "Registered user"})));
 }
 
@@ -63,32 +104,21 @@ pub async fn register_user_endpoint(
 // making multiple accounts when they don't need to.
 #[actix_web::post("/account/login")]
 pub async fn login_user_endpoint(
-    req: HttpRequest,
-    db: web::Data<Database>,
-    auth: web::Data<Auth>,
+    services: web::Data<Services>,
+    bearer: Bearer,
     body: web::Bytes,
 ) -> Result<HttpResponse, http::Error> {
-    // Verify the provided authorization headers
-    // Authorization: sha256("hwid")
-    let bearer: String = http::authorize(&req, &auth)?;
-
     // Get the identifier from the request body
     let body: Value = http::body(&body)?;
-    let identifier: String = get_identifier(&body, &bearer)?;
+    let identifier: String = get_identifier(&body, &bearer.0)?;
 
     // Check if the account already exists for the provided
     // body.identifier (hwid)
-    let username: String = db
-        .account_hwid_exists(&identifier)
-        .await
-        .map_err(|e| http::Error {
-            status: http::Status::INTERNAL_SERVER_ERROR,
-            ..http::log_error("Failed to login", e)
-        })?
-        .ok_or_else(|| http::error("Invalid user"))?;
+    let user: User = get_user(&services, &identifier).await?;
+    save_hardware(&services, &user, &body).await?;
 
     return Ok(http::ok(json!({
         "response": "User exists",
-        "username": username
+        "username": user.username
     })));
 }

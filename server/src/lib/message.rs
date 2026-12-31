@@ -1,8 +1,13 @@
+use super::finding::Finding;
 use base64::{Engine as _, engine::general_purpose};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 // Discord's limit for the files of a message
 const MAX_ATTACHMENTS: usize = 10;
+
+// Discord's limits for the embeds of a message
+const MAX_FIELDS: usize = 25;
+const MAX_FIELD_LENGTH: usize = 1024;
 
 // The symbols that can be used in a file name
 const FILE_NAME_SYMBOLS: &str = "._-";
@@ -43,10 +48,57 @@ impl Message {
         }
 
         if let Some(embeds) = body.get("embeds") {
-            payload["embeds"] = json!(embeds.as_array()?);
+            payload["embeds"] = json!(parse_embeds(embeds)?);
         }
         return Some(Self { payload, files });
     }
+
+    // Show who sent the message. The rest of it is written by the program,
+    // so someone who changed the program could use someone else's name there
+    pub fn set_account(&mut self, username: &str) {
+        if let Some(embed) = self.first_embed() {
+            embed.insert("author".to_string(), json!({"name": username}));
+        }
+    }
+
+    // Add what the server found to the message
+    pub fn add_findings(&mut self, findings: &[Finding]) {
+        if findings.is_empty() {
+            return;
+        }
+
+        let lines: Vec<String> = findings.iter().map(Finding::to_string).collect();
+        let text: String = lines.join("\n").chars().take(MAX_FIELD_LENGTH).collect();
+        let field = json!({"name": "Found by the server", "value": text});
+
+        let Some(embed) = self.first_embed() else {
+            return;
+        };
+
+        let fields: &mut Value = embed.entry("fields").or_insert_with(|| json!([]));
+        if let Some(fields) = fields.as_array_mut() {
+            fields.truncate(MAX_FIELDS - 1);
+            fields.push(field);
+        }
+    }
+
+    // Get the first embed, and create it if there isn't one
+    fn first_embed(&mut self) -> Option<&mut Map<String, Value>> {
+        let is_empty: bool = self.payload["embeds"][0].is_null();
+        if is_empty {
+            self.payload["embeds"] = json!([{}]);
+        }
+        return self.payload["embeds"][0].as_object_mut();
+    }
+}
+
+fn parse_embeds(embeds: &Value) -> Option<&Vec<Value>> {
+    let embeds: &Vec<Value> = embeds.as_array()?;
+
+    if !embeds.iter().all(Value::is_object) {
+        return None;
+    }
+    return Some(embeds);
 }
 
 // Discord doesn't allow empty messages
@@ -107,6 +159,7 @@ fn is_valid_file_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lib::finding::Severity;
 
     #[test]
     fn decodes_the_attachments() {
@@ -142,6 +195,7 @@ mod tests {
             json!([]),
             json!({"content": 5}),
             json!({"embeds": "text"}),
+            json!({"embeds": ["text"]}),
             json!({"attachments": [{"name": "a.txt", "url": "https://example.com"}]}),
             json!({"attachments": [{"name": "a.txt", "url": "data:text/plain;base64,%"}]}),
             json!({"attachments": [{"name": "../a.txt", "url": "data:text/plain;base64,YQ=="}]}),
@@ -150,6 +204,42 @@ mod tests {
 
         for body in bodies {
             assert_eq!(Message::parse(&body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn adds_the_account_and_findings() {
+        let body = json!({"embeds": [{"author": {"name": "someone else"}, "fields": [{}]}]});
+        let mut message = Message::parse(&body).unwrap();
+        message.set_account("tristan");
+        message.add_findings(&[]);
+        assert_eq!(message.payload["embeds"][0]["author"]["name"], "tristan");
+        assert_eq!(
+            message.payload["embeds"][0]["fields"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let finding = Finding::new("a", Severity::Info, "é".repeat(2000));
+        message.add_findings(&[finding]);
+        let text = message.payload["embeds"][0]["fields"][1]["value"]
+            .as_str()
+            .unwrap();
+        assert!(text.starts_with("[info] é"));
+        assert_eq!(text.chars().count(), MAX_FIELD_LENGTH);
+    }
+
+    #[test]
+    fn messages_without_an_embed_show_the_account() {
+        for body in [
+            json!({"content": "hi"}),
+            json!({"content": "hi", "embeds": []}),
+        ] {
+            let mut message = Message::parse(&body).unwrap();
+            message.set_account("tristan");
+            assert_eq!(message.payload["embeds"][0]["author"]["name"], "tristan");
         }
     }
 }

@@ -1,3 +1,4 @@
 /target
 .env
 database.sqlite*
+hash.key

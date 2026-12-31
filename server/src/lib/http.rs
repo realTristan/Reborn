@@ -1,5 +1,5 @@
-use super::{auth::Auth, utils};
-use actix_web::{HttpRequest, HttpResponse, web};
+use super::finding::Finding;
+use actix_web::{HttpResponse, web};
 use serde_json::{Value, json};
 use std::fmt::{self, Display, Formatter};
 
@@ -28,29 +28,6 @@ impl actix_web::ResponseError for Error {
     }
 }
 
-// The header() function is used to bypass
-// any missing or invalid header errors.
-fn header<'a>(req: &'a HttpRequest, key: &str) -> &'a str {
-    return match req.headers().get(key) {
-        Some(value) => value.to_str().unwrap_or(""),
-        None => "",
-    };
-}
-
-// The authorize() function is used to verify the authorization
-// headers of a request. It returns the bearer token of the user, or
-// an error if the headers are invalid.
-pub fn authorize(req: &HttpRequest, auth: &Auth) -> Result<String, Error> {
-    let bearer: &str = header(req, "authorization");
-    let access_token: &str = header(req, "access_token");
-    let time: u64 = utils::get_time().as_secs();
-
-    if !auth.verify(bearer, access_token, time) {
-        return Err(error("Invalid request"));
-    }
-    return Ok(bearer.to_string());
-}
-
 // The body() function is used to get the request
 // body as an accessible serde_json::Value.
 pub fn body(body: &web::Bytes) -> Result<Value, Error> {
@@ -66,11 +43,29 @@ pub fn error(message: &'static str) -> Error {
     };
 }
 
-// The log_error() function is used to print the reason why something
-// failed. The user only sees the provided message.
-pub fn log_error(message: &'static str, reason: impl Display) -> Error {
+// The server_error() function is used when something is wrong with the server,
+// which isn't the fault of the user. The reason is printed, and the
+// user only sees the provided message.
+pub fn server_error(message: &'static str, reason: impl Display) -> Error {
     eprintln!("{message}: {reason}");
-    return error(message);
+    return Error {
+        status: Status::INTERNAL_SERVER_ERROR,
+        message,
+    };
+}
+
+pub fn too_many_requests() -> Error {
+    return Error {
+        status: Status::TOO_MANY_REQUESTS,
+        message: "Too many requests, wait a moment and try again",
+    };
+}
+
+// The findings() function is used to tell the
+// program what the server found, so that it's in the zip file
+pub fn findings(message: &str, findings: &[Finding]) -> HttpResponse {
+    let findings: Vec<Value> = findings.iter().map(Finding::to_json).collect();
+    return ok(json!({"response": message, "findings": findings}));
 }
 
 // The ok() function is used to return a

@@ -1,13 +1,18 @@
 use crate::lib::handlers::Database;
 
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+}
+
 // Database Implementation that contains all the
 // functions for manipulating the sqlite db data
 impl Database {
-    // The account_hwid_exists() function is used to check whether
-    // the provided hwid already has an account. If it does, then
-    // it will return the username of the user with the provided hwid.
-    pub async fn account_hwid_exists(&self, hwid: &str) -> Result<Option<String>, sqlx::Error> {
-        return sqlx::query_scalar("SELECT username FROM users WHERE hwid = ?")
+    // The get_user() function is used to get the
+    // account of the provided hwid, if there is one.
+    pub async fn get_user(&self, hwid: &str) -> Result<Option<User>, sqlx::Error> {
+        return sqlx::query_as("SELECT id, username FROM users WHERE hwid = ?")
             .bind(hwid)
             .fetch_optional(&self.conn)
             .await;
@@ -53,11 +58,9 @@ mod tests {
             assert_eq!(registered, expected, "{username} {hwid}");
         }
 
-        let username = db.account_hwid_exists("hwid1").await.unwrap();
-        assert_eq!(username.as_deref(), Some("tristan"));
-
-        let username = db.account_hwid_exists("hwid2").await.unwrap();
-        assert_eq!(username, None);
+        let user = db.get_user("hwid1").await.unwrap().unwrap();
+        assert_eq!(user.username, "tristan");
+        assert_eq!(db.get_user("hwid2").await.unwrap(), None);
     }
 
     // Opening it a second time checks that an existing database still works
@@ -68,7 +71,7 @@ mod tests {
 
         for _ in 0..2 {
             let db = Database::init(path.to_str().unwrap()).await.unwrap();
-            db.account_hwid_exists("hwid").await.unwrap();
+            db.get_user("hwid").await.unwrap();
             db.conn.close().await;
         }
         std::fs::remove_file(path).unwrap();

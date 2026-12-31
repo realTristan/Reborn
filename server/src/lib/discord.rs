@@ -1,4 +1,5 @@
 use super::message::Message;
+use reqwest::StatusCode;
 use reqwest::multipart::{Form, Part};
 use std::time::Duration;
 
@@ -7,7 +8,20 @@ use std::time::Duration;
 pub const DISCORD_API: &str = "https://discord.com/api/v10";
 
 const USER_AGENT: &str = "DiscordBot (https://github.com/realTristan/Reborn, 0.1.0)";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+// This has to be shorter than the timeout of the program (30 seconds). It
+// would send the report again otherwise, and the host would get it twice
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+// Why a message couldn't be sent
+#[derive(Debug, PartialEq)]
+pub enum SendError {
+    // Discord is offline or too busy, so it can be sent later
+    Unavailable(String),
+    // The channel was deleted, or the bot isn't allowed to use it
+    NoAccess(String),
+    Rejected(String),
+}
 
 // The Discord struct is used to send messages with the discord bot
 pub struct Discord {
@@ -34,7 +48,7 @@ impl Discord {
     // anti-cheat data to the provided discord channel.
     // The data includes the users running programs and
     // a screenshot of the users screen.
-    pub async fn send_message(&self, channel: i64, message: Message) -> Result<(), String> {
+    pub async fn send_message(&self, channel: i64, message: Message) -> Result<(), SendError> {
         let url: String = format!("{}/channels/{channel}/messages", self.api_url);
 
         // Send the http request
@@ -45,7 +59,7 @@ impl Discord {
             .multipart(create_form(message))
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| SendError::Unavailable(e.to_string()))?;
 
         // Return whether discord accepted the message
         let status = resp.status();
@@ -53,9 +67,20 @@ impl Discord {
             return Ok(());
         }
 
-        let reason: String = resp.text().await.unwrap_or_default();
-        return Err(format!("{status}: {reason}"));
+        let text: String = resp.text().await.unwrap_or_default();
+        return Err(create_error(status, format!("{status}: {text}")));
     }
+}
+
+fn create_error(status: StatusCode, reason: String) -> SendError {
+    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+        return SendError::Unavailable(reason);
+    }
+
+    if matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND) {
+        return SendError::NoAccess(reason);
+    }
+    return SendError::Rejected(reason);
 }
 
 // The files have to be sent along with the message as a form

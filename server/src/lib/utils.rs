@@ -1,3 +1,8 @@
+pub const MILLIS_PER_MINUTE: i64 = 60 * 1000;
+pub const MILLIS_PER_DAY: i64 = 24 * 60 * MILLIS_PER_MINUTE;
+
+const SHA256_LENGTH: usize = 64;
+
 const MIN_USERNAME_LENGTH: usize = 3;
 const MAX_USERNAME_LENGTH: usize = 16;
 
@@ -24,6 +29,11 @@ pub fn get_time_millis() -> i64 {
 pub fn generate_token() -> String {
     let bytes: [u8; TOKEN_BYTES] = rand::random();
     return sha256::digest(&bytes);
+}
+
+// Whether the text is the result of sha256
+pub fn is_sha256(text: &str) -> bool {
+    return text.len() == SHA256_LENGTH && text.chars().all(|c| c.is_ascii_hexdigit());
 }
 
 // Whether the username only has 3 to 16 letters and numbers.

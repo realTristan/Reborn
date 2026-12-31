@@ -6,6 +6,9 @@ use subtle::ConstantTimeEq;
 // How long an access token can be used for in seconds
 const TOKEN_LIFETIME: u64 = 8;
 
+// How many seconds the clock of an user can be ahead of ours
+const MAX_CLOCK_AHEAD: u64 = 5;
+
 //////////////////////////////////////////////////////////////////////////////////////
 //                                                                                  //
 //  HOW TOKENS WORK:                                                                //
@@ -53,7 +56,10 @@ impl Auth {
 
         // If the token was already used, insert() returns the previous value
         return used_tokens
-            .insert(access_token.to_string(), time + TOKEN_LIFETIME)
+            .insert(
+                access_token.to_string(),
+                time + TOKEN_LIFETIME + MAX_CLOCK_AHEAD,
+            )
             .is_none();
     }
 
@@ -61,8 +67,9 @@ impl Auth {
     // The tokens are compared in constant time so that the response
     // time doesn't show how much of a guessed token is correct
     fn is_signed(&self, bearer: &str, access_token: &str, time: u64) -> bool {
-        for age in 0..TOKEN_LIFETIME {
-            let created_at: u64 = time.saturating_sub(age);
+        let oldest: u64 = time.saturating_sub(TOKEN_LIFETIME - 1);
+
+        for created_at in oldest..=time + MAX_CLOCK_AHEAD {
             let expected: String = generate_access_token(bearer, created_at, &self.secret);
             let is_equal: bool = expected.as_bytes().ct_eq(access_token.as_bytes()).into();
 
@@ -81,7 +88,7 @@ fn generate_access_token(bearer: &str, time: u64, secret: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Auth, TOKEN_LIFETIME, generate_access_token};
+    use super::{Auth, MAX_CLOCK_AHEAD, TOKEN_LIFETIME, generate_access_token};
 
     const SECRET: &str = "secret";
 
@@ -109,6 +116,18 @@ mod tests {
         }
     }
 
+    // A token from the future is valid for longer, so it has to be remembered for longer
+    #[test]
+    fn accepts_a_token_from_the_future_once() {
+        let auth = create_auth();
+        let token = generate_access_token("user", 100 + MAX_CLOCK_AHEAD, SECRET);
+        assert!(auth.verify("user", &token, 100));
+
+        for time in 101..=120 {
+            assert!(!auth.verify("user", &token, time), "reused at {time}");
+        }
+    }
+
     #[test]
     fn rejects_the_first_request_without_a_valid_token() {
         let auth = create_auth();
@@ -128,9 +147,11 @@ mod tests {
         let auth = create_auth();
         let oldest = generate_access_token("user", 93, SECRET);
         let expired = generate_access_token("user", 92, SECRET);
-        let future = generate_access_token("user", 101, SECRET);
+        let clock_ahead = generate_access_token("user", 105, SECRET);
+        let future = generate_access_token("user", 106, SECRET);
 
         assert!(auth.verify("user", &oldest, 100));
+        assert!(auth.verify("user", &clock_ahead, 100));
         assert!(!auth.verify("user", &expired, 100));
         assert!(!auth.verify("user", &future, 100));
     }
@@ -145,6 +166,6 @@ mod tests {
         }
 
         let used_tokens = auth.used_tokens.lock().unwrap().len();
-        assert!(used_tokens as u64 <= TOKEN_LIFETIME);
+        assert!(used_tokens as u64 <= TOKEN_LIFETIME + MAX_CLOCK_AHEAD);
     }
 }

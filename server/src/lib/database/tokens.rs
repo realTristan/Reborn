@@ -2,7 +2,7 @@ use crate::lib::{handlers::Database, token::Token, utils};
 use sqlx::{Row, sqlite::SqliteRow};
 
 // The tokens expire after 24 hours (in milliseconds)
-const TOKEN_LIFETIME: i64 = 24 * 60 * 60 * 1000;
+const TOKEN_LIFETIME: i64 = utils::MILLIS_PER_DAY;
 
 impl Database {
     // The get_token_info() function is used to get the channel id,
@@ -80,8 +80,6 @@ fn create_token(row: SqliteRow) -> Token {
 mod tests {
     use super::*;
 
-    const ONE_MINUTE: i64 = 60 * 1000;
-
     #[actix_web::test]
     async fn only_the_creator_can_delete() {
         let db = Database::in_memory().await;
@@ -101,7 +99,7 @@ mod tests {
         assert_eq!(info.channel, 5);
         assert_eq!(info.created_by, "me");
         assert!(info.expires_in <= TOKEN_LIFETIME);
-        assert!(info.expires_in > TOKEN_LIFETIME - ONE_MINUTE);
+        assert!(info.expires_in > TOKEN_LIFETIME - utils::MILLIS_PER_MINUTE);
     }
 
     #[actix_web::test]

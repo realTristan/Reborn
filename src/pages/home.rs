@@ -21,22 +21,21 @@ pub fn render(page: &Page) -> Element<'_, App> {
         None => false,
     };
 
-    let col = column![
+    let mut col = column![
         header(page),
         token_input(page, running),
         control_buttons(running, stopping),
         text(status(page, running, stopping))
             .size(14)
             .align_x(Center),
-        logs(page)
     ];
 
     // Show what will be sent until the user has started it
-    let col = if page.logs.is_empty() && !running {
-        col.push(explanation())
-    } else {
-        col
-    };
+    if !page.logs.is_empty() {
+        col = col.push(logs(page));
+    } else if !running {
+        col = col.push(explanation());
+    }
     return col.padding(30).spacing(20).align_x(Center).into();
 }
 
@@ -58,7 +57,7 @@ fn header(page: &Page) -> Column<'_, App> {
 // Render the token input widget. The token can't
 // be changed while the anti-cheat is running
 fn token_input(page: &Page, running: bool) -> TextInput<'_, App> {
-    let input = text_input("Enter vac token here", &page.token)
+    let input = text_input("Enter VAC token", &page.token)
         .padding(10)
         .size(16);
 
